@@ -1,4 +1,3 @@
-
 export interface Bin {
     id: number;
     name: string;
@@ -10,6 +9,7 @@ export interface Bin {
 
     max_waste_capacity_kg: number;
     estimated_waste_kg: number;
+    fill_rate_per_tick: number;
 
     created_at: string;
 }
