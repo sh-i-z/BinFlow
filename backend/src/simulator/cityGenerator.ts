@@ -1,17 +1,20 @@
+import { pickBinFillRate } from "./fillSimulator";
+
 export interface CityBin {
     name: string;
     latitude: number;
     longitude: number;
     fill_level: number;
+    fill_rate_per_tick: number;
 }
 
-// Bounding box: ~5 km x 5 km
+// Bounding box: ~5 km x 5 km in New Delhi
 const MIN_LAT = 28.595;
 const MAX_LAT = 28.640;
 const MIN_LNG = 77.187;
 const MAX_LNG = 77.238;
 
-// Door-door hotspots
+// Door-to-door waste hotspots
 const HOTSPOTS = [
     { lat: 28.6020, lng: 77.1950 },
     { lat: 28.6070, lng: 77.2250 },
@@ -21,8 +24,8 @@ const HOTSPOTS = [
     { lat: 28.6230, lng: 77.2000 },
 ];
 
-const CLUSTERED_SHARE = 0.5; // 50% hotspots ke paas, baaki poore box mein
-const SPREAD = 0.005;        // hotspot ke aas-paas failav
+const CLUSTERED_SHARE = 0.5;
+const SPREAD = 0.005;
 
 const clamp = (v: number, min: number, max: number): number =>
     Math.min(max, Math.max(min, v));
@@ -30,7 +33,7 @@ const clamp = (v: number, min: number, max: number): number =>
 const randomBetween = (min: number, max: number): number =>
     min + Math.random() * (max - min);
 
-// Box-Muller: normal distribution ka random number
+// Box-Muller transform for normal distribution around hotspots
 const gaussian = (): number => {
     const u = 1 - Math.random();
     const v = Math.random();
@@ -40,7 +43,9 @@ const gaussian = (): number => {
 const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 export const generateCityBins = (
-    count: number = 100
+    count: number = 100,
+    minRate: number = 0.8,
+    maxRate: number = 4.2
 ): CityBin[] => {
     const bins: CityBin[] = [];
 
@@ -62,6 +67,7 @@ export const generateCityBins = (
             latitude: round6(clamp(latitude, MIN_LAT, MAX_LAT)),
             longitude: round6(clamp(longitude, MIN_LNG, MAX_LNG)),
             fill_level: Math.floor(Math.random() * 101),
+            fill_rate_per_tick: pickBinFillRate(minRate, maxRate),
         });
     }
 
