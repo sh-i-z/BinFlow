@@ -1,42 +1,54 @@
+import { getLiveFleetPlan } from "./fleetService";
 
-import { pool } from "../config/db";
-import { getBinPriority } from "../utils/binPriority";
-import { planRoute } from "./routePlanner";
-import type { RouteBin } from "./routePlanner";
-
-const DEPOT_LOCATION = {
-    latitude: 28.6139,
-    longitude: 77.2090
-};
-
+/**
+ * Generates a single truck's route from the live database-backed multi-truck plan.
+ * Uses the truck's real depot and capacity from PostgreSQL (never hardcoded).
+ */
 export const generateTruckRoute = async (
-    maxStops: number = 10
+    maxStops: number = 10,
+    truckId?: number
 ) => {
-    // Fetch bins from PostgreSQL
-    const result = await pool.query(
-        `SELECT id, name, latitude, longitude, fill_level
-         FROM bins`
-    );
+    const plan = await getLiveFleetPlan();
 
-    // Convert database records into RouteBin objects
-    const bins: RouteBin[] = result.rows.map((bin) => ({
-        id: Number(bin.id),
-        name: bin.name,
-        latitude: Number(bin.latitude),
-        longitude: Number(bin.longitude),
-        fill_level: Number(bin.fill_level),
-        priority: getBinPriority(Number(bin.fill_level))
-    }));
+    const selectedTruck = truckId !== undefined
+        ? plan.trucks.find((t) => t.id === truckId)
+        : plan.trucks.find((t) => t.rounds.length > 0) ?? plan.trucks[0];
 
-    // Generate optimized route
-    const routeResult = planRoute(
-        bins,
-        DEPOT_LOCATION,
-        maxStops
+    if (!selectedTruck) {
+        return {
+            depot: null,
+            truck: null,
+            totalStops: 0,
+            totalDistance: 0,
+            loadKg: 0,
+            capacityKg: 0,
+            route: []
+        };
+    }
+
+    const firstRound = selectedTruck.rounds[0];
+    const limitedStops = firstRound
+        ? firstRound.stops.slice(0, maxStops)
+        : [];
+    const loadKg = Number(
+        limitedStops.reduce((s, b) => s + b.estimated_waste_kg, 0).toFixed(2)
     );
 
     return {
-        depot: DEPOT_LOCATION,
-        ...routeResult
+        depot: {
+            latitude: selectedTruck.depot_latitude,
+            longitude: selectedTruck.depot_longitude
+        },
+        truck: {
+            id: selectedTruck.id,
+            truck_code: selectedTruck.truck_code,
+            capacity_kg: selectedTruck.capacity_kg,
+            status: selectedTruck.status
+        },
+        totalStops: limitedStops.length,
+        totalDistance: firstRound ? firstRound.distance_km : 0,
+        loadKg,
+        capacityKg: selectedTruck.capacity_kg,
+        route: limitedStops
     };
 };
