@@ -4,7 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/utils/binPriority.test.ts src/simulator/fillSimulator.test.ts src/services/fleetPlanner.test.ts"
   },
   "keywords": [],
   "author": "",
