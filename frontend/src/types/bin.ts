@@ -4,5 +4,8 @@ export interface Bin {
     latitude: number;
     longitude: number;
     fill_level: number;
+    max_waste_capacity_kg: number;
+    estimated_waste_kg: number;
+    fill_rate_per_tick: number;
     created_at: string;
 }

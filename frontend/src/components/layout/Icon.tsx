@@ -14,6 +14,8 @@ const PATHS: Record<string, string> = {
     expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
     sun: "M12 8.2a3.8 3.8 0 1 0 .01 0zM12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6",
     chev: "m9 5 7 7-7 7",
+    chevLeft: "m15 5-7 7 7 7",
+    reset: "M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7",
     ruler: "m3.5 15.5 12-12 5 5-12 12zM7.5 11.5l2 2M10.5 8.5l2 2M13.5 5.5l2 2",
     time: "M7 3h10M7 21h10M8 3c0 4 4 5.5 4 9s-4 5-4 9M16 3c0 4-4 5.5-4 9s4 5 4 9",
     range: "M12 3.5a8.5 8.5 0 1 0 .01 0zM3.5 12h17M12 3.5c2.5 2.5 3.5 5.3 3.5 8.5s-1 6-3.5 8.5c-2.5-2.5-3.5-5.3-3.5-8.5s1-6 3.5-8.5z",
@@ -23,6 +25,8 @@ const PATHS: Record<string, string> = {
     play: "M7 4.5v15l12-7.5z",
     pause: "M8 5v14M16 5v14",
     close: "M6 6l12 12M18 6 6 18",
+    hex: "M12 3.5 19.5 8v8L12 20.5 4.5 16V8z",
+    truck: "M3 7h11v9H3zM14 10h4l3 3v3h-7zM7 17.5a1.6 1.6 0 1 0 .01 0zM17 17.5a1.6 1.6 0 1 0 .01 0z",
 };
 
 export default function Icon({ name, size = 20 }: { name: string; size?: number }) {

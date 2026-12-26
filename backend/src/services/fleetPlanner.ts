@@ -1,4 +1,5 @@
 import { calculateDistance } from "../utils/distance";
+import type { DistanceFn, DistanceMatrixMeta } from "./roadDistanceService";
 import {
     DEFAULT_PRIORITY_THRESHOLDS,
     getBinPriority,
@@ -71,15 +72,19 @@ export interface TruckPlan {
 }
 
 export interface PlanMetrics {
+    trucks_used: number;
     distance_km: number;
     fleet_time_min: number;
     bins_collected: number;
+    unassigned_bins: number;
     waste_kg: number;
     critical_served: number;
     rounds: number;
     utilization_pct: number;
     balance_pct: number;
     fuel_cost: number;
+    truck_cost: number;
+    total_cost: number;
 }
 
 export interface FleetPlanResult {
@@ -104,6 +109,7 @@ export interface OptimizationReport {
     unassigned_bins: number;
     fuel_cost_per_litre: number;
     fuel_litres_per_km: number;
+    distance_meta?: DistanceMatrixMeta;
     generated_at: string;
 }
 
@@ -115,6 +121,7 @@ export const DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     serviceMinutesPerStop: 4,
     fuelLitresPerKm: 0.35,
     fuelCostPerLitre: 95,
+    truckCostPerDay: 2500,
     shiftStartHour: 8
 };
 
@@ -207,7 +214,8 @@ export const planFleet = (
     trucks: Truck[],
     routing: RoutingConfig = DEFAULT_ROUTING_CONFIG,
     thresholds: PriorityThresholds = DEFAULT_PRIORITY_THRESHOLDS,
-    strategy: "binflow" | "baseline" = "binflow"
+    strategy: "binflow" | "baseline" = "binflow",
+    distanceFn: DistanceFn = calculateDistance
 ): FleetPlanResult => {
     const startMin = routing.shiftStartHour * 60;
 
@@ -246,25 +254,18 @@ export const planFleet = (
     const allRounds: PlannedRound[] = [];
     let globalRoundId = 1;
 
-    // Keep dispatching eligible trucks until no bin fits anywhere
+    // Keep dispatching eligible trucks until no remaining bin fits on any truck
     const eligible = working.filter((w) => w.truck.status !== "maintenance");
-    let madeProgress = true;
     const exhausted = new Set<number>();
 
-    while (remaining.length > 0 && eligible.length > 0 && madeProgress) {
-        madeProgress = false;
-
-        // Order trucks for next round:
-        // - binflow balances workload (least-used shift first)
-        // - baseline fills trucks sequentially (first truck with shift left)
+    while (remaining.length > 0 && exhausted.size < eligible.length) {
+        // Shared truck-dispatch rule for BOTH methods:
+        // Use one truck up to its shift limit (multiple rounds allowed,
+        // respecting capacity & depot return) and dispatch another only when needed.
         const candidates = eligible.filter((w) => !exhausted.has(w.truck.id));
         if (candidates.length === 0) break;
 
-        if (strategy === "binflow") {
-            candidates.sort((a, b) => a.shiftUsedMin - b.shiftUsedMin || a.truck.id - b.truck.id);
-        } else {
-            candidates.sort((a, b) => a.truck.id - b.truck.id);
-        }
+        candidates.sort((a, b) => a.truck.id - b.truck.id);
 
         const active = candidates[0];
         const depot = {
@@ -277,6 +278,7 @@ export const planFleet = (
         let roundLoad = 0;
         let roundDist = 0;
         let roundTime = 0;
+        let returnedToDepot = false;
         const roundStops: PlannedStop[] = [];
         const remainingShift = active.truck.shift_duration_minutes - active.shiftUsedMin;
 
@@ -294,13 +296,13 @@ export const planFleet = (
                 // Must fit inside remaining truck capacity
                 if (roundLoad + bin.waste > active.truck.capacity_kg) continue;
 
-                const legDist = calculateDistance(
+                const legDist = distanceFn(
                     currentLat,
                     currentLng,
                     bin.latitude,
                     bin.longitude
                 );
-                const returnDist = calculateDistance(
+                const returnDist = distanceFn(
                     bin.latitude,
                     bin.longitude,
                     depot.latitude,
@@ -357,10 +359,11 @@ export const planFleet = (
             currentLat = chosen.latitude;
             currentLng = chosen.longitude;
 
-            // Keep return distance ready on last stop
+            // Full truck returns to its depot immediately
             if (roundLoad >= active.truck.capacity_kg) {
                 roundDist = round3(roundDist + bestReturnDist);
                 roundTime += driveMinutes(bestReturnDist, routing.averageSpeedKmh);
+                returnedToDepot = true;
                 break;
             }
         }
@@ -370,20 +373,17 @@ export const planFleet = (
             continue;
         }
 
-        // If we exited without breaking on exact full capacity, add return-to-depot leg
-        if (currentLat !== depot.latitude || currentLng !== depot.longitude) {
+        // Add return-to-depot leg exactly once if not already added at full capacity
+        if (!returnedToDepot) {
             const last = roundStops[roundStops.length - 1];
-            const returnDist = calculateDistance(
+            const returnDist = distanceFn(
                 last.latitude,
                 last.longitude,
                 depot.latitude,
                 depot.longitude
             );
-            // Avoid double counting if already added at exact capacity
-            if (roundLoad < active.truck.capacity_kg) {
-                roundDist = round3(roundDist + returnDist);
-                roundTime += driveMinutes(returnDist, routing.averageSpeedKmh);
-            }
+            roundDist = round3(roundDist + returnDist);
+            roundTime += driveMinutes(returnDist, routing.averageSpeedKmh);
         }
 
         const roundDuration = Math.round(roundTime);
@@ -415,7 +415,6 @@ export const planFleet = (
         active.totalLoadKg = round2(active.totalLoadKg + roundLoad);
         active.roundCapacitySumKg += active.truck.capacity_kg;
         allRounds.push(round);
-        madeProgress = true;
     }
 
     normalizeRoundPoints(allRounds);
@@ -476,7 +475,10 @@ export const planFleet = (
         balancePct = maxT > 0 ? Math.round((avgT / maxT) * 100) : 100;
     }
 
+    const trucksUsed = working.filter((w) => w.rounds.length > 0).length;
     const fuelCost = round2(totalDist * routing.fuelLitresPerKm * routing.fuelCostPerLitre);
+    const truckCost = round2(trucksUsed * (routing.truckCostPerDay ?? 0));
+    const totalCost = round2(fuelCost + truckCost);
 
     const unassignedBins: PlannedStop[] = remaining.map((b) => ({
         id: b.id,
@@ -494,15 +496,19 @@ export const planFleet = (
         rounds: allRounds,
         unassignedBins,
         metrics: {
+            trucks_used: trucksUsed,
             distance_km: round1(totalDist),
             fleet_time_min: totalTime,
             bins_collected: binsCollected,
+            unassigned_bins: unassignedBins.length,
             waste_kg: Math.round(totalWaste),
             critical_served: criticalServed,
             rounds: allRounds.length,
             utilization_pct: utilizationPct,
             balance_pct: balancePct,
-            fuel_cost: Math.round(fuelCost)
+            fuel_cost: Math.round(fuelCost),
+            truck_cost: Math.round(truckCost),
+            total_cost: Math.round(totalCost)
         }
     };
 };
@@ -511,10 +517,12 @@ export const buildOptimizationReport = (
     bins: PlannerBin[],
     trucks: Truck[],
     routing: RoutingConfig,
-    thresholds: PriorityThresholds
+    thresholds: PriorityThresholds,
+    distanceFn: DistanceFn = calculateDistance,
+    distanceMeta?: DistanceMatrixMeta
 ): OptimizationReport => {
-    const baseline = planFleet(bins, trucks, routing, thresholds, "baseline");
-    const binflow = planFleet(bins, trucks, routing, thresholds, "binflow");
+    const baseline = planFleet(bins, trucks, routing, thresholds, "baseline", distanceFn);
+    const binflow = planFleet(bins, trucks, routing, thresholds, "binflow", distanceFn);
 
     const baseByCode = new Map(baseline.trucks.map((t) => [t.truck_code, t]));
     const bfByCode = new Map(binflow.trucks.map((t) => [t.truck_code, t]));
@@ -536,6 +544,7 @@ export const buildOptimizationReport = (
         unassigned_bins: binflow.unassignedBins.length,
         fuel_cost_per_litre: routing.fuelCostPerLitre,
         fuel_litres_per_km: routing.fuelLitresPerKm,
+        distance_meta: distanceMeta,
         generated_at: new Date().toISOString()
     };
 };

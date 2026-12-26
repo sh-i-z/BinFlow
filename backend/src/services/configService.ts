@@ -28,6 +28,7 @@ export interface RoutingConfig {
     serviceMinutesPerStop: number;
     fuelLitresPerKm: number;
     fuelCostPerLitre: number;
+    truckCostPerDay: number;
     shiftStartHour: number;
 }
 
@@ -73,6 +74,7 @@ const DEFAULT_CONFIG: AppConfig = {
         serviceMinutesPerStop: 4,
         fuelLitresPerKm: 0.35,
         fuelCostPerLitre: 95,
+        truckCostPerDay: 2500,
         shiftStartHour: 8
     },
     defaults: {
@@ -96,6 +98,33 @@ export const ensureAdditiveSchema = async (): Promise<void> => {
             ALTER TABLE bins
             ADD COLUMN IF NOT EXISTS fill_rate_per_tick NUMERIC(5, 2) NOT NULL DEFAULT 2.00
             CHECK (fill_rate_per_tick >= 0 AND fill_rate_per_tick <= 25)
+        `);
+
+        await client.query(`
+            CREATE TABLE IF NOT EXISTS bin_readings (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                bin_id BIGINT NOT NULL REFERENCES bins(id) ON DELETE CASCADE,
+                fill_level INTEGER NOT NULL CHECK (fill_level >= 0 AND fill_level <= 100),
+                sim_day NUMERIC(10, 4) NOT NULL DEFAULT 0,
+                tick_number INTEGER NOT NULL DEFAULT 0,
+                recorded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
+
+        await client.query(`
+            CREATE INDEX IF NOT EXISTS idx_bin_readings_bin_tick
+            ON bin_readings (bin_id, tick_number)
+        `);
+
+        await client.query(`
+            CREATE TABLE IF NOT EXISTS road_distance_cache (
+                from_key VARCHAR(40) NOT NULL,
+                to_key VARCHAR(40) NOT NULL,
+                distance_km DOUBLE PRECISION NOT NULL CHECK (distance_km >= 0),
+                source VARCHAR(16) NOT NULL DEFAULT 'osrm' CHECK (source IN ('osrm', 'haversine')),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (from_key, to_key)
+            )
         `);
 
         await client.query(`

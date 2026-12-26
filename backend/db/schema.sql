@@ -30,6 +30,28 @@ CREATE TABLE IF NOT EXISTS trucks (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Historical fill readings saved on each simulation tick (keeps last 30 simulated days).
+CREATE TABLE IF NOT EXISTS bin_readings (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    bin_id BIGINT NOT NULL REFERENCES bins(id) ON DELETE CASCADE,
+    fill_level INTEGER NOT NULL CHECK (fill_level >= 0 AND fill_level <= 100),
+    sim_day NUMERIC(10, 4) NOT NULL DEFAULT 0,
+    tick_number INTEGER NOT NULL DEFAULT 0,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_bin_readings_bin_tick ON bin_readings (bin_id, tick_number);
+
+-- Cached pairwise road distances (km) fetched from OSRM table API.
+CREATE TABLE IF NOT EXISTS road_distance_cache (
+    from_key VARCHAR(40) NOT NULL,
+    to_key VARCHAR(40) NOT NULL,
+    distance_km DOUBLE PRECISION NOT NULL CHECK (distance_km >= 0),
+    source VARCHAR(16) NOT NULL DEFAULT 'osrm' CHECK (source IN ('osrm', 'haversine')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (from_key, to_key)
+);
+
 -- Key-value configuration stored in PostgreSQL so thresholds, speeds,
 -- H3 resolution, and routing/fuel assumptions have a single source of truth.
 CREATE TABLE IF NOT EXISTS app_config (
@@ -43,6 +65,6 @@ VALUES
     ('h3_resolution', '8'::jsonb),
     ('priority_thresholds', '{"lowMax": 30, "mediumMax": 60, "highMax": 80}'::jsonb),
     ('simulation', '{"intervalMs": 7000, "refreshMs": 7000, "defaultSpeed": 1, "speeds": [1, 2, 4], "minRate": 0.8, "maxRate": 4.2, "jitter": 0.6, "truckSpeedMps": 200, "dwellMs": 900, "resetMinFill": 10, "resetMaxFill": 90}'::jsonb),
-    ('routing', '{"minCollectFill": 60, "criticalFill": 80, "overflowFill": 95, "averageSpeedKmh": 25, "serviceMinutesPerStop": 4, "fuelLitresPerKm": 0.35, "fuelCostPerLitre": 95, "shiftStartHour": 8}'::jsonb),
+    ('routing', '{"minCollectFill": 60, "criticalFill": 80, "overflowFill": 95, "averageSpeedKmh": 25, "serviceMinutesPerStop": 4, "fuelLitresPerKm": 0.35, "fuelCostPerLitre": 95, "truckCostPerDay": 2500, "shiftStartHour": 8}'::jsonb),
     ('defaults', '{"binCapacityKg": 100, "truckCapacityKg": 1000, "shiftDurationMinutes": 480}'::jsonb)
 ON CONFLICT (key) DO NOTHING;

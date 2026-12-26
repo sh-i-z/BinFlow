@@ -1,0 +1,22 @@
+{
+  "data_source": "simulated",
+  "split_day": 126,
+  "train_rows": 4960,
+  "test_later_rows": 2160,
+  "test_unseen_seeds_rows": 6960,
+  "unseen_seeds": [
+    202,
+    303,
+    404
+  ],
+  "mae_later_dates": {
+    "average_rate": 4.826,
+    "linear_regression": 4.551,
+    "random_forest": 3.421
+  },
+  "mae_unseen_seeds": {
+    "average_rate": 5.031,
+    "linear_regression": 4.648,
+    "random_forest": 3.558
+  }
+}

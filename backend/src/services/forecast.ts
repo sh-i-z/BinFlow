@@ -3,6 +3,13 @@ export interface Reading {
     fill: number;
 }
 
+/**
+ * Estimates average fill rate (% per hour) from ordered readings.
+ * Ignores:
+ * - collection drops (curr.fill < prev.fill)
+ * - saturated pairs where prev.fill is already 100% (bin cannot rise above 100)
+ * - non-increasing timestamps (curr.hour <= prev.hour)
+ */
 export function estimateRate(readings: Reading[]): number {
     let increase = 0;
     let time = 0;
@@ -10,6 +17,9 @@ export function estimateRate(readings: Reading[]): number {
     for (let i = 1; i < readings.length; i++) {
         const prev = readings[i - 1]!;
         const curr = readings[i]!;
+
+        if (prev.fill >= 100) continue;
+        if (curr.hour <= prev.hour) continue;
 
         if (curr.fill >= prev.fill) {
             increase += curr.fill - prev.fill;

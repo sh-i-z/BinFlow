@@ -1,7 +1,5 @@
+import { API_URL } from "../config/api";
 import type { Bin } from "../types/bin";
-import type { TruckRoute } from "../types/route";
-
-const API_URL = "http://localhost:3000";
 
 const toBin = (b: unknown): Bin => {
     const r = b as Record<string, unknown>;
@@ -11,6 +9,9 @@ const toBin = (b: unknown): Bin => {
         latitude: Number(r.latitude),
         longitude: Number(r.longitude),
         fill_level: Number(r.fill_level),
+        max_waste_capacity_kg: Number(r.max_waste_capacity_kg ?? 100),
+        estimated_waste_kg: Number(r.estimated_waste_kg ?? 0),
+        fill_rate_per_tick: Number(r.fill_rate_per_tick ?? 2),
         created_at: String(r.created_at ?? ""),
     };
 };
@@ -41,34 +42,4 @@ export const collectBin = async (id: number): Promise<Bin> => {
 
     const json = await response.json();
     return toBin(json.bin);
-};
-
-export const getTruckRoute = async (limit: number = 10): Promise<TruckRoute> => {
-    const response = await fetch(`${API_URL}/routes/truck?limit=${limit}`);
-
-    if (!response.ok) {
-        throw new Error(`Failed to fetch route (${response.status})`);
-    }
-
-    const json = await response.json();
-
-    return {
-        depot: {
-            latitude: Number(json.depot.latitude),
-            longitude: Number(json.depot.longitude),
-        },
-        totalStops: Number(json.totalStops),
-        totalDistance: Number(json.totalDistance),
-        route: (json.route as unknown[]).map((item) => {
-            const x = item as Record<string, unknown>;
-            return {
-                id: Number(x.id),
-                name: String(x.name),
-                latitude: Number(x.latitude),
-                longitude: Number(x.longitude),
-                fill_level: Number(x.fill_level),
-                priority: String(x.priority),
-            };
-        }),
-    };
 };

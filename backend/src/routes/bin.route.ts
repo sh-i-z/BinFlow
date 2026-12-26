@@ -1,7 +1,8 @@
-
 import { Router, Request, Response } from "express";
 import { binSchema, updateBinSchema } from "../schemas/bin.schema";
 import { pool } from "../config/db";
+import { getAppConfig } from "../services/configService";
+import { pickBinFillRate } from "../simulator/fillSimulator";
 import {
     getBinPriority,
     type BinPriority
@@ -10,16 +11,33 @@ import {
 const router = Router();
 
 // Database bin row type
-type BinRow = {
+type RawBinRow = {
     id: number | string;
     name: string;
-    latitude: number;
-    longitude: number;
-    fill_level: number;
+    latitude: number | string;
+    longitude: number | string;
+    fill_level: number | string;
+    max_waste_capacity_kg?: number | string;
+    estimated_waste_kg?: number | string;
+    fill_rate_per_tick?: number | string;
     created_at: Date | string;
 };
 
-type BinWithPriority = BinRow & {
+const normalizeBin = (row: RawBinRow) => ({
+    id: Number(row.id),
+    name: row.name,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    fill_level: Number(row.fill_level),
+    max_waste_capacity_kg: Number(row.max_waste_capacity_kg ?? 100),
+    estimated_waste_kg: Number(row.estimated_waste_kg ?? 0),
+    fill_rate_per_tick: Number(row.fill_rate_per_tick ?? 2),
+    created_at: row.created_at
+});
+
+type BinNormalized = ReturnType<typeof normalizeBin>;
+
+type BinWithPriority = BinNormalized & {
     priority: BinPriority;
 };
 
@@ -35,26 +53,37 @@ router.post("/", async (req: Request, res: Response) => {
     }
 
     try {
-        const { name, latitude, longitude, fill_level } = result.data;
+        const config = await getAppConfig();
+        const {
+            name,
+            latitude,
+            longitude,
+            fill_level,
+            max_waste_capacity_kg,
+            fill_rate_per_tick
+        } = result.data;
+
+        const capacity = max_waste_capacity_kg ?? config.defaults.binCapacityKg;
+        const rate = fill_rate_per_tick ?? pickBinFillRate(
+            config.simulation.minRate,
+            config.simulation.maxRate
+        );
 
         const query = `
-            INSERT INTO bins (name, latitude, longitude, fill_level)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO bins (name, latitude, longitude, fill_level, max_waste_capacity_kg, fill_rate_per_tick)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING *
         `;
 
-        const values = [name, latitude, longitude, fill_level];
-
-        const dbResult = await pool.query<BinRow>(query, values);
+        const values = [name, latitude, longitude, fill_level, capacity, rate];
+        const dbResult = await pool.query<RawBinRow>(query, values);
 
         return res.status(201).json({
             message: "Bin registered successfully",
-            bin: dbResult.rows[0]
+            bin: normalizeBin(dbResult.rows[0])
         });
-
     } catch (error) {
         console.error("Error registering bin:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
@@ -62,25 +91,21 @@ router.post("/", async (req: Request, res: Response) => {
 });
 
 // 2. Get all bins
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", async (_req: Request, res: Response) => {
     try {
-        const result = await pool.query<BinRow>(
+        const result = await pool.query<RawBinRow>(
             "SELECT * FROM bins ORDER BY id ASC"
         );
-
-        return res.status(200).json(result.rows);
-
+        return res.status(200).json(result.rows.map(normalizeBin));
     } catch (error) {
         console.error("Error fetching bins:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
     }
 });
 
-// 3. Get, filter and sort bins by priority
-// Keep this before /:id
+// 3. Get, filter and sort bins by priority (keep before /:id)
 router.get("/priority", async (req: Request, res: Response) => {
     try {
         const { level, minFill } = req.query;
@@ -92,7 +117,6 @@ router.get("/priority", async (req: Request, res: Response) => {
             "critical"
         ];
 
-        // Validate priority level
         if (
             level !== undefined &&
             (
@@ -105,7 +129,6 @@ router.get("/priority", async (req: Request, res: Response) => {
             });
         }
 
-        // Validate minimum fill level
         let minimumFill: number | undefined;
 
         if (minFill !== undefined) {
@@ -124,32 +147,27 @@ router.get("/priority", async (req: Request, res: Response) => {
             }
         }
 
-        // Fetch bins from database
-        const result = await pool.query<BinRow>(
-            "SELECT * FROM bins"
-        );
+        const [result, config] = await Promise.all([
+            pool.query<RawBinRow>("SELECT * FROM bins"),
+            getAppConfig()
+        ]);
 
-        // Calculate priority for every bin
-        let bins: BinWithPriority[] = result.rows.map((bin) => ({
-            ...bin,
-            priority: getBinPriority(bin.fill_level)
-        }));
+        let bins: BinWithPriority[] = result.rows.map((row) => {
+            const bin = normalizeBin(row);
+            return {
+                ...bin,
+                priority: getBinPriority(bin.fill_level, config.priorityThresholds)
+            };
+        });
 
-        // Filter by priority
         if (level) {
-            bins = bins.filter(
-                (bin) => bin.priority === level
-            );
+            bins = bins.filter((bin) => bin.priority === level);
         }
 
-        // Filter by minimum fill level
         if (minimumFill !== undefined) {
-            bins = bins.filter(
-                (bin) => bin.fill_level >= minimumFill!
-            );
+            bins = bins.filter((bin) => bin.fill_level >= minimumFill!);
         }
 
-        // Sort: Critical → High → Medium → Low
         const priorityOrder: Record<BinPriority, number> = {
             critical: 1,
             high: 2,
@@ -158,15 +176,14 @@ router.get("/priority", async (req: Request, res: Response) => {
         };
 
         bins.sort(
-            (a: BinWithPriority, b: BinWithPriority) =>
-                priorityOrder[a.priority] - priorityOrder[b.priority]
+            (a, b) =>
+                priorityOrder[a.priority] - priorityOrder[b.priority] ||
+                b.fill_level - a.fill_level
         );
 
         return res.status(200).json(bins);
-
     } catch (error) {
         console.error("Error fetching bin priorities:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
@@ -184,7 +201,7 @@ router.get("/:id", async (req: Request, res: Response) => {
     }
 
     try {
-        const result = await pool.query<BinRow>(
+        const result = await pool.query<RawBinRow>(
             "SELECT * FROM bins WHERE id = $1",
             [id]
         );
@@ -195,18 +212,16 @@ router.get("/:id", async (req: Request, res: Response) => {
             });
         }
 
-        return res.status(200).json(result.rows[0]);
-
+        return res.status(200).json(normalizeBin(result.rows[0]));
     } catch (error) {
         console.error("Error fetching bin:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
     }
 });
 
-// 5. Update bin fill level
+// 5. Update any validated bin fields
 router.patch("/:id", async (req: Request, res: Response) => {
     const id = Number(req.params.id);
 
@@ -220,15 +235,33 @@ router.patch("/:id", async (req: Request, res: Response) => {
 
     if (!result.success) {
         return res.status(400).json({
-            message: "Invalid fill level",
+            message: "Invalid bin update data",
             errors: result.error.flatten()
         });
     }
 
     try {
-        const dbResult = await pool.query<BinRow>(
-            "UPDATE bins SET fill_level = $1 WHERE id = $2 RETURNING *",
-            [result.data.fill_level, id]
+        const allowedFields = [
+            "name",
+            "latitude",
+            "longitude",
+            "fill_level",
+            "max_waste_capacity_kg",
+            "fill_rate_per_tick"
+        ];
+
+        const entries = Object.entries(result.data).filter(
+            ([key, val]) => allowedFields.includes(key) && val !== undefined
+        );
+
+        const setClause = entries.map(
+            ([key], index) => `${key} = $${index + 1}`
+        );
+        const values = entries.map(([, value]) => value);
+
+        const dbResult = await pool.query<RawBinRow>(
+            `UPDATE bins SET ${setClause.join(", ")} WHERE id = $${values.length + 1} RETURNING *`,
+            [...values, id]
         );
 
         if (dbResult.rows.length === 0) {
@@ -239,12 +272,10 @@ router.patch("/:id", async (req: Request, res: Response) => {
 
         return res.status(200).json({
             message: "Bin updated successfully",
-            bin: dbResult.rows[0]
+            bin: normalizeBin(dbResult.rows[0])
         });
-
     } catch (error) {
         console.error("Error updating bin:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
@@ -262,7 +293,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
     }
 
     try {
-        const result = await pool.query<BinRow>(
+        const result = await pool.query<RawBinRow>(
             "DELETE FROM bins WHERE id = $1 RETURNING *",
             [id]
         );
@@ -275,18 +306,15 @@ router.delete("/:id", async (req: Request, res: Response) => {
 
         return res.status(200).json({
             message: "Bin deleted successfully",
-            bin: result.rows[0]
+            bin: normalizeBin(result.rows[0])
         });
-
     } catch (error) {
         console.error("Error deleting bin:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
     }
 });
-
 
 // Collect waste from a bin
 router.post("/:id/collect", async (req: Request, res: Response) => {
@@ -299,7 +327,7 @@ router.post("/:id/collect", async (req: Request, res: Response) => {
     }
 
     try {
-        const result = await pool.query(
+        const result = await pool.query<RawBinRow>(
             `UPDATE bins
              SET fill_level = 0
              WHERE id = $1
@@ -315,17 +343,14 @@ router.post("/:id/collect", async (req: Request, res: Response) => {
 
         return res.status(200).json({
             message: "Waste collected successfully",
-            bin: result.rows[0]
+            bin: normalizeBin(result.rows[0])
         });
-
     } catch (error) {
         console.error("Error collecting waste:", error);
-
         return res.status(500).json({
             message: "Internal server error"
         });
     }
 });
-
 
 export default router;

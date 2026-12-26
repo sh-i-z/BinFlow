@@ -10,20 +10,11 @@ import L from "leaflet";
 import type { Map as LeafletMap } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Bin } from "../types/bin";
-
-export function getBinColor(fillLevel: number): string {
-    if (fillLevel <= 30) return "#5f7f4b";
-    if (fillLevel <= 60) return "#c9a227";
-    if (fillLevel <= 80) return "#c8742a";
-    return "#b4402a";
-}
-
-export function getPriority(fill: number): string {
-    if (fill > 80) return "Critical";
-    if (fill > 60) return "High";
-    if (fill > 30) return "Medium";
-    return "Low";
-}
+import {
+    DEFAULT_PRIORITY_THRESHOLDS,
+    getBinColor,
+    type PriorityThresholds,
+} from "../utils/priority";
 
 function FixSize() {
     const map = useMap();
@@ -52,7 +43,6 @@ function ExposeMap({ onReady }: { onReady?: (m: LeafletMap) => void }) {
     return null;
 }
 
-/* Map ko bins ke area tak restrict karta hai */
 function LockToBins({ bins }: { bins: Bin[] }) {
     const map = useMap();
 
@@ -64,7 +54,6 @@ function LockToBins({ bins }: { bins: Bin[] }) {
         ).pad(0.25);
 
         map.setMaxBounds(bounds);
-        map.options.maxBoundsViscosity = 1.0;
 
         const fitZoom = map.getBoundsZoom(bounds);
         map.setMinZoom(fitZoom);
@@ -98,17 +87,27 @@ type Props = {
     bins: Bin[];
     allBins: Bin[];
     selected: Bin | null;
+    thresholds?: PriorityThresholds;
     onSelect: (bin: Bin) => void;
     onReady?: (m: LeafletMap) => void;
     children?: ReactNode;
 };
 
-function MapView({ bins, allBins, selected, onSelect, onReady, children }: Props) {
+function MapView({
+    bins,
+    allBins,
+    selected,
+    thresholds = DEFAULT_PRIORITY_THRESHOLDS,
+    onSelect,
+    onReady,
+    children,
+}: Props) {
     return (
         <MapContainer
             center={[28.6139, 77.209]}
-            zoom={15}
+            zoom={13}
             zoomControl={false}
+            maxBoundsViscosity={1.0}
             style={{ height: "100%", width: "100%" }}
         >
             <FixSize />
@@ -122,7 +121,7 @@ function MapView({ bins, allBins, selected, onSelect, onReady, children }: Props
             />
 
             {bins.map((bin) => {
-                const color = getBinColor(bin.fill_level);
+                const color = getBinColor(bin.fill_level, thresholds);
                 const isSelected = bin.id === selected?.id;
 
                 return (

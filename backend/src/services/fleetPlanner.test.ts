@@ -63,7 +63,11 @@ test("respects truck capacity and returns full truck to depot while spilling to 
     }
 
     const usedTrucks = result.trucks.filter((t) => t.assigned_bins.length > 0);
-    assert.ok(usedTrucks.length >= 2, "expected load to spread across multiple trucks");
+    assert.ok(usedTrucks.length >= 1, "expected at least one truck to handle the load");
+    // Single-truck-first rule: Truck 1 takes multiple rounds up to its shift limit before Truck 2 is dispatched
+    const truck1 = result.trucks.find((t) => t.truck_code === "T1")!;
+    assert.equal(truck1.assigned_bins.length, 6);
+    assert.ok(truck1.rounds.length >= 2, "expected Truck 1 to run multiple rounds before dispatching Truck 2");
 });
 
 test("excludes maintenance trucks from route assignment", () => {
@@ -94,4 +98,17 @@ test("buildOptimizationReport returns live metrics including fuel cost", () => {
     assert.equal(report.trucks.length, 2);
     assert.equal(report.binflow.bins_collected, 6); // skips 25% low bin
     assert.equal(report.baseline.bins_collected, 7); // baseline visits all >0% bins
+});
+
+test("baseline spills to remaining trucks after Truck 1 reaches its shift limit", () => {
+    const bins = makeBins(10, 100);
+    const shortShiftTrucks = [
+        { ...makeTruck(1, "T1", 200), shift_duration_minutes: 30 },
+        { ...makeTruck(2, "T2", 200), shift_duration_minutes: 120 },
+        { ...makeTruck(3, "T3", 200), shift_duration_minutes: 120 }
+    ];
+
+    const result = planFleet(bins, shortShiftTrucks, DEFAULT_ROUTING_CONFIG, DEFAULT_PRIORITY_THRESHOLDS, "baseline");
+    const used = result.trucks.filter((t) => t.assigned_bins.length > 0);
+    assert.ok(used.length >= 2, `expected baseline to spill to next truck, got ${used.length}`);
 });

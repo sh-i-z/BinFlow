@@ -1,26 +1,39 @@
 import Icon from "./Icon";
 import PageNav from "./PageNav";
-import { getPriority, getBinColor } from "../MapView";
 import type { Bin } from "../../types/bin";
+import {
+    DEFAULT_PRIORITY_THRESHOLDS,
+    getBinColor,
+    getPriority,
+    type PriorityThresholds,
+} from "../../utils/priority";
 
 type Props = {
     bins: Bin[];
     loading: boolean;
     filter: string | null;
+    thresholds?: PriorityThresholds;
     onFilter: (p: string | null) => void;
     onPick: (bin: Bin) => void;
 };
 
 const QUEUE_SIZE = 15;
 
-export default function Sidebar({ bins, loading, filter, onFilter, onPick }: Props) {
+export default function Sidebar({
+    bins,
+    loading,
+    filter,
+    thresholds = DEFAULT_PRIORITY_THRESHOLDS,
+    onFilter,
+    onPick,
+}: Props) {
     const count = (p: string) =>
-        bins.filter((b) => getPriority(b.fill_level) === p).length;
+        bins.filter((b) => getPriority(b.fill_level, thresholds) === p).length;
 
     const label = (n: number) => (loading ? "…" : `${n} bins`);
 
     const queue = [...bins]
-        .filter((b) => b.fill_level > 60)
+        .filter((b) => b.fill_level > thresholds.mediumMax)
         .sort((a, b) => b.fill_level - a.fill_level)
         .slice(0, QUEUE_SIZE);
 
@@ -34,10 +47,10 @@ export default function Sidebar({ bins, loading, filter, onFilter, onPick }: Pro
 
     return (
         <aside className="side" aria-label="BinFlow sections">
-            <div className="brand">
+            <a className="brand brand-link" href="#/">
                 BinFlow
                 <small>Smart Waste · Vol. I</small>
-            </div>
+            </a>
 
             <PageNav current="overview" />
 
@@ -72,7 +85,7 @@ export default function Sidebar({ bins, loading, filter, onFilter, onPick }: Pro
                                     <span className="q-rank">{String(i + 1).padStart(2, "0")}</span>
                                     <span className="q-name">{b.name}</span>
                                     <span className="q-fill">
-                                        <i style={{ background: getBinColor(b.fill_level) }} />
+                                        <i style={{ background: getBinColor(b.fill_level, thresholds) }} />
                                         {b.fill_level}%
                                     </span>
                                 </button>
