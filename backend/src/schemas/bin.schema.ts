@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 
 // Create a new bin
@@ -22,7 +21,12 @@ export const binSchema = z.object({
 
     max_waste_capacity_kg: z.number()
         .positive("Bin capacity must be greater than 0")
-        .default(100)
+        .optional(),
+
+    fill_rate_per_tick: z.number()
+        .min(0)
+        .max(25)
+        .optional()
 });
 
 // Update bin details
@@ -50,6 +54,11 @@ export const updateBinSchema = z.object({
 
     max_waste_capacity_kg: z.number()
         .positive()
+        .optional(),
+
+    fill_rate_per_tick: z.number()
+        .min(0)
+        .max(25)
         .optional()
 }).refine(
     (data) => Object.keys(data).length > 0,
