@@ -1,6 +1,13 @@
 import { pool } from "../config/db";
 import { getAppConfig } from "../services/configService";
-import { clearReadings, saveReadingsForTick } from "../services/readingsService";
+import { clearReadings, saveReadingsForTick, SIM_DAYS_PER_TICK } from "../services/readingsService";
+import {
+    clearPendingPredictions,
+    logPredictionsFromTick,
+    maybeRetrainOnDrift,
+    resolveDuePredictions
+} from "../services/monitoringService";
+import { assignLocationType, getIsWeekend, getWeekendMultiplier, type LocationType } from "./fillModel";
 import {
     pickBinFillRate,
     pickResetFillLevel,
@@ -73,17 +80,25 @@ export const runSimulationTick = async (
             id: string;
             fill_level: number;
             fill_rate_per_tick: string;
+            location_type: string;
         }>(
-            "SELECT id, fill_level, fill_rate_per_tick FROM bins ORDER BY id ASC"
+            "SELECT id, fill_level, fill_rate_per_tick, location_type FROM bins ORDER BY id ASC"
         );
 
         let updatedCount = 0;
         const tickReadings: { binId: number; fillLevel: number }[] = [];
+        const simDay = Math.floor((tickCount + 1) * 0.1);
+        const weekday = simDay % 7;
+        const isWeekend = getIsWeekend(weekday);
 
         for (const bin of result.rows) {
+            const loc = (["market", "office", "residential", "park"].includes(bin.location_type)
+                ? bin.location_type
+                : assignLocationType(Number(bin.id))) as LocationType;
+            const wkndMult = getWeekendMultiplier(loc, isWeekend);
             const baseRate = overrideRate !== undefined
                 ? overrideRate
-                : Number(bin.fill_rate_per_tick ?? 2);
+                : Number(bin.fill_rate_per_tick ?? 2) * wkndMult;
 
             const newFillLevel = simulateBinFill(
                 Number(bin.fill_level),
@@ -106,12 +121,34 @@ export const runSimulationTick = async (
         }
 
         const nextTick = tickCount + 1;
+        const currentSimDay = Number((nextTick * SIM_DAYS_PER_TICK).toFixed(4));
+        const fillMap = new Map<number, number>(tickReadings.map((r) => [r.binId, r.fillLevel]));
+
         await saveReadingsForTick(client, tickReadings, nextTick);
+        const resolved = await resolveDuePredictions(client, currentSimDay, fillMap);
 
         await client.query("COMMIT");
 
         tickCount = nextTick;
         lastTickAt = new Date().toISOString();
+
+        // Automatically log 24h predictions once per simulated day (every 10 ticks, plus tick 1)
+        if (nextTick === 1 || nextTick % 10 === 0) {
+            const predBins = result.rows.map((bin, i) => ({
+                id: Number(bin.id),
+                fill_level: tickReadings[i]?.fillLevel ?? Number(bin.fill_level),
+                fill_rate_per_tick: Number(bin.fill_rate_per_tick ?? 2),
+                location_type: bin.location_type,
+            }));
+            void logPredictionsFromTick(predBins, currentSimDay, nextTick);
+        }
+
+        // Check drift & trigger safe auto-retrain when new actuals are matched
+        if (resolved.matched > 0) {
+            void maybeRetrainOnDrift(true).catch((e) =>
+                console.error("Auto-retrain check failed:", e)
+            );
+        }
 
         console.log(
             `Simulation tick #${tickCount} completed (${speed}x). Updated ${updatedCount}/${result.rows.length} bins.`
@@ -196,6 +233,7 @@ export const resetSimulation = async (
         }
 
         await clearReadings(client);
+        await clearPendingPredictions(client);
 
         await client.query("COMMIT");
 
