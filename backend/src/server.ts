@@ -12,6 +12,7 @@ import truckRouteRoutes from "./routes/truckRoute.route";
 import truckRoutes from "./routes/truck.route";
 import fleetRoutes from "./routes/fleet.route";
 import analyticsRoutes from "./routes/analytics.route";
+import operationsRoutes from "./routes/operations.route";
 import configRoutes from "./routes/config.route";
 
 const app = express();
@@ -39,6 +40,7 @@ app.use("/routes", truckRouteRoutes);
 app.use("/trucks", truckRoutes);
 app.use("/fleet", fleetRoutes);
 app.use("/analytics", analyticsRoutes);
+app.use("/ops", operationsRoutes);
 
 const bootstrap = async () => {
     try {
