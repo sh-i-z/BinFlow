@@ -135,13 +135,14 @@ const fetchOsrmSubMatrix = async (
 };
 
 /**
- * Builds a pairwise road distance lookup backed by PostgreSQL cache + OSRM table API.
- * Falls back cleanly to straight-line Haversine distance for any missing/failed pair
- * and reports exact source metadata so the UI can tell the user honestly.
+ * Builds a pairwise road distance lookup backed by PostgreSQL cache + optional OSRM fetch.
+ * By default (`fetchMissing = false`), reads cached road distances instantly (<20ms) and
+ * falls back to Haversine for uncached pairs so API requests NEVER hang on public OSRM.
  */
 export const buildRoadDistanceProvider = async (
     points: GeoPoint[],
-    maxBatches: number = 12
+    maxBatches: number = 12,
+    fetchMissing: boolean = false
 ): Promise<RoadDistanceProvider> => {
     const uniqueMap = new Map<string, { key: string; lat: number; lon: number }>();
     for (const p of points) {
@@ -167,7 +168,7 @@ export const buildRoadDistanceProvider = async (
     let osrmFailed = false;
     const toPersist: { fromKey: string; toKey: string; km: number }[] = [];
 
-    for (let si = 0; si < batches.length && batchesCalled < maxBatches && !osrmFailed; si++) {
+    for (let si = 0; si < batches.length && fetchMissing && batchesCalled < maxBatches && !osrmFailed; si++) {
         for (let di = 0; di < batches.length && batchesCalled < maxBatches && !osrmFailed; di++) {
             const srcBatch = batches[si]!;
             const dstBatch = batches[di]!;
