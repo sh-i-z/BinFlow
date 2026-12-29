@@ -10,6 +10,7 @@ export interface Bin {
     max_waste_capacity_kg: number;
     estimated_waste_kg: number;
     fill_rate_per_tick: number;
+    location_type: "market" | "office" | "residential" | "park";
 
     created_at: string;
 }
