@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { binSchema, updateBinSchema } from "../schemas/bin.schema";
 import { pool } from "../config/db";
 import { getAppConfig } from "../services/configService";
+import { markPendingPredictionsCollected } from "../services/monitoringService";
 import { pickBinFillRate } from "../simulator/fillSimulator";
 import {
     getBinPriority,
@@ -20,6 +21,7 @@ type RawBinRow = {
     max_waste_capacity_kg?: number | string;
     estimated_waste_kg?: number | string;
     fill_rate_per_tick?: number | string;
+    location_type?: string;
     created_at: Date | string;
 };
 
@@ -32,6 +34,7 @@ const normalizeBin = (row: RawBinRow) => ({
     max_waste_capacity_kg: Number(row.max_waste_capacity_kg ?? 100),
     estimated_waste_kg: Number(row.estimated_waste_kg ?? 0),
     fill_rate_per_tick: Number(row.fill_rate_per_tick ?? 2),
+    location_type: String(row.location_type ?? "residential"),
     created_at: row.created_at
 });
 
@@ -304,6 +307,9 @@ router.delete("/:id", async (req: Request, res: Response) => {
             });
         }
 
+        // Exclude this bin from any pending 24h prediction MAE calculation
+        await markPendingPredictionsCollected(id);
+
         return res.status(200).json({
             message: "Bin deleted successfully",
             bin: normalizeBin(result.rows[0])
@@ -340,6 +346,9 @@ router.post("/:id/collect", async (req: Request, res: Response) => {
                 message: "Bin not found"
             });
         }
+
+        // Exclude this bin from any pending 24h prediction MAE calculation
+        await markPendingPredictionsCollected(id);
 
         return res.status(200).json({
             message: "Waste collected successfully",
