@@ -117,6 +117,8 @@ export const DEFAULT_ROUTING_CONFIG: RoutingConfig = {
     minCollectFill: 60,
     criticalFill: 80,
     overflowFill: 95,
+    overflowProbThreshold: 0.4,
+    retrainMaeThreshold: 6.0,
     averageSpeedKmh: 25,
     serviceMinutesPerStop: 4,
     fuelLitresPerKm: 0.35,
