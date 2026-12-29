@@ -1,16 +1,26 @@
 import type { Truck } from "../models/Truck";
 import type { PriorityThresholds } from "../utils/binPriority";
+import { calculateDistance } from "../utils/distance";
 import type { RoutingConfig } from "./configService";
 import { planFleet, type PlannerBin } from "./fleetPlanner";
-import { LOCATION_PROFILES, type LocationType } from "../simulator/generateData";
-import { predictWithPythonModel, type ForecastFeatureRow } from "./mlForecastBridge";
+import type { DistanceFn, DistanceMatrixMeta } from "./roadDistanceService";
+import {
+    assignLocationType,
+    computeDailyFillIncrease,
+    getIsWeekend,
+    LOCATION_PROFILES,
+    type LocationType
+} from "../simulator/fillModel";
+import { predictBatchFastApi, type MlFeatureRow } from "./mlServiceClient";
 import { shouldCollect } from "./forecast";
 
 export type StrategyName =
     | "fixed_daily"
+    | "every_3_days"
     | "threshold_only"
     | "avg_rate_forecast"
-    | "ml_forecast";
+    | "ml_forecast"
+    | "ml_prob_forecast";
 
 export interface ForecastDailyMetrics {
     trucks_used: number;
@@ -23,8 +33,14 @@ export interface ForecastDailyMetrics {
     overflows: number;
 }
 
-export interface FourWayForecastReport {
+export interface SixWayForecastReport {
     data_source: "simulated";
+    ml_source: "fastapi" | "fallback";
+    ml_model: string;
+    ml_warning?: string;
+    prob_threshold_used: number;
+    runtime_ms: number;
+    distance_meta?: DistanceMatrixMeta;
     params: {
         days: number;
         seeds: number[];
@@ -38,8 +54,6 @@ export interface FourWayForecastReport {
     generated_at: string;
 }
 
-const LOCATION_TYPES: LocationType[] = ["market", "office", "residential", "park"];
-
 const createRng = (seed: number): (() => number) => {
     let t = seed >>> 0;
     return () => {
@@ -48,12 +62,6 @@ const createRng = (seed: number): (() => number) => {
         r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
         return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
     };
-};
-
-const gaussian = (rng: () => number): number => {
-    const u = Math.max(1e-7, 1 - rng());
-    const v = rng();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 };
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -95,72 +103,92 @@ const avgAcc = (a: Acc, totalDays: number): ForecastDailyMetrics => {
 };
 
 /**
- * Compares 4 strategies on the EXACT SAME 30-day simulated data patterns
- * (location types, weekday/weekend effects, random noise) across unseen seeds:
- *  1. fixed_daily:       visits every non-empty bin (fill >= 1)
- *  2. threshold_only:    visits bins >= threshold
- *  3. avg_rate_forecast: visits bins >= threshold OR predicted to hit 100% via past 7d avg rate
- *  4. ml_forecast:       visits bins >= threshold OR predicted to hit 100% via Random Forest
+ * 6-way 30-day comparison across 10 unseen seeds (301..310 by default)
+ * using the unified fillModel.ts (location_type + weekend + Gaussian noise)
+ * and persistent FastAPI batch prediction.
  */
-export const runFourWayForecastComparison = (
-    baseBins: PlannerBin[],
+export const runSixWayForecastComparison = async (
+    baseBins: (PlannerBin & { location_type?: LocationType })[],
     trucks: Truck[],
     routing: RoutingConfig,
     thresholds: PriorityThresholds,
-    options: { days?: number; seeds?: number[]; warmupDays?: number } = {}
-): FourWayForecastReport => {
+    options: {
+        days?: number;
+        seeds?: number[];
+        warmupDays?: number;
+        distanceFn?: DistanceFn;
+        distanceMeta?: DistanceMatrixMeta;
+        probThresholdOverride?: number;
+    } = {}
+): Promise<SixWayForecastReport> => {
+    const t0 = Date.now();
     const days = options.days ?? 30;
-    const seeds = options.seeds ?? [501, 502, 503]; // unseen seeds (not used in train.py)
+    const seeds = options.seeds ?? [301, 302, 303, 304, 305, 306, 307, 308, 309, 310];
     const warmupDays = options.warmupDays ?? 7;
-
-    const results: Record<StrategyName, Acc> = {
-        fixed_daily: emptyAcc(),
-        threshold_only: emptyAcc(),
-        avg_rate_forecast: emptyAcc(),
-        ml_forecast: emptyAcc()
-    };
+    const distanceFn = options.distanceFn ?? calculateDistance;
 
     const strategies: StrategyName[] = [
         "fixed_daily",
+        "every_3_days",
         "threshold_only",
         "avg_rate_forecast",
-        "ml_forecast"
+        "ml_forecast",
+        "ml_prob_forecast"
     ];
 
-    for (const seed of seeds) {
-        const rng = createRng(seed);
+    const results: Record<StrategyName, Acc> = {
+        fixed_daily: emptyAcc(),
+        every_3_days: emptyAcc(),
+        threshold_only: emptyAcc(),
+        avg_rate_forecast: emptyAcc(),
+        ml_forecast: emptyAcc(),
+        ml_prob_forecast: emptyAcc()
+    };
 
-        const binMeta = baseBins.map((b, idx) => {
-            const loc = LOCATION_TYPES[idx % LOCATION_TYPES.length]!;
+    let mlSource: "fastapi" | "fallback" = "fastapi";
+    let mlModel = "unknown";
+    let mlWarning: string | undefined;
+    let probThresholdUsed = options.probThresholdOverride ?? routing.overflowProbThreshold ?? 0.4;
+
+    // Pre-generate shared daily additions for all seeds
+    const seedSims = seeds.map((seed) => {
+        const rng = createRng(seed);
+        const binMeta = baseBins.map((b) => {
+            const loc = (b.location_type ?? assignLocationType(b.id)) as LocationType;
             const prof = LOCATION_PROFILES[loc];
             const baseRate = prof.baseDailyMin + rng() * (prof.baseDailyMax - prof.baseDailyMin);
             const startFill = 10 + Math.floor(rng() * 50);
             return { ...b, location_type: loc, base_rate: baseRate, startFill };
         });
 
-        // Pre-generate shared daily waste additions [day][binIdx] including warmup days
         const totalSimDays = warmupDays + days;
         const additions: number[][] = [];
         for (let d = 0; d < totalSimDays; d++) {
             const weekday = d % 7;
-            const isWeekend = weekday >= 5 ? 1 : 0;
-            const row: number[] = [];
-            for (const m of binMeta) {
-                const prof = LOCATION_PROFILES[m.location_type];
-                const mult = isWeekend ? prof.weekendMultiplier : 1.0;
-                const noise = 1 + gaussian(rng) * 0.16;
-                row.push(Math.max(1, Number((m.base_rate * mult * Math.max(0.4, noise)).toFixed(2))));
-            }
-            additions.push(row);
+            const isWeekend = getIsWeekend(weekday);
+            additions.push(
+                binMeta.map((m) =>
+                    computeDailyFillIncrease(m.base_rate, m.location_type, isWeekend, rng)
+                )
+            );
         }
+        return { seed, binMeta, additions, totalSimDays };
+    });
 
-        // Batch-predict ML 24h increases using a single shared feature template per (day, bin)
-        // Strictly past-looking: only warmup + days 0..d-1 are ever read.
-        for (const strategy of strategies) {
+    // Run non-ML strategies synchronously first
+    const nonMlStrategies: StrategyName[] = [
+        "fixed_daily",
+        "every_3_days",
+        "threshold_only",
+        "avg_rate_forecast"
+    ];
+
+    for (const sim of seedSims) {
+        const { binMeta, additions, totalSimDays } = sim;
+        for (const strategy of nonMlStrategies) {
             const fills = binMeta.map((m) => m.startFill);
             const history: number[][] = binMeta.map(() => []);
 
-            // Warmup: populate past history so forecasts start with real past readings
             for (let d = 0; d < warmupDays; d++) {
                 for (let i = 0; i < binMeta.length; i++) {
                     const inc = additions[d]![i]!;
@@ -170,60 +198,25 @@ export const runFourWayForecastComparison = (
                 }
             }
 
-            // Main 30 evaluation days
             for (let d = warmupDays; d < totalSimDays; d++) {
-                const weekday = d % 7;
-                const isWeekend = weekday >= 5 ? 1 : 0;
-
-                // Morning check: compute past-only forecasts BEFORE adding today's waste
-                const avgPreds = binMeta.map((_, i) => {
-                    const h = history[i]!.slice(-7);
-                    return h.length > 0 ? h.reduce((s, v) => s + v, 0) / h.length : 0;
-                });
-
-                let mlPreds: number[] = [];
-                if (strategy === "ml_forecast") {
-                    const featureRows: ForecastFeatureRow[] = binMeta.map((m, i) => {
-                        const h = history[i]!;
-                        const lag1 = h[h.length - 1] ?? 0;
-                        const lag2 = h[h.length - 2] ?? lag1;
-                        const last3 = h.slice(-3);
-                        const last7 = h.slice(-7);
-                        return {
-                            weekday,
-                            is_weekend: isWeekend,
-                            location_type: m.location_type,
-                            fill_before: fills[i]!,
-                            lag_1_increase: round2(lag1),
-                            lag_2_increase: round2(lag2),
-                            rolling_mean_3_increase: round2(last3.reduce((s, v) => s + v, 0) / Math.max(1, last3.length)),
-                            rolling_mean_7_increase: round2(last7.reduce((s, v) => s + v, 0) / Math.max(1, last7.length))
-                        };
-                    });
-                    mlPreds = predictWithPythonModel(featureRows, "rf");
-                }
-
-                // Decide which bins are eligible for TODAY's collection BEFORE day's waste arrives
-                // (or flag them by keeping only eligible bins in plannerBins)
                 const eligibleIds = new Set<number>();
-                for (let i = 0; i < binMeta.length; i++) {
-                    const fill = fills[i]!;
-                    if (strategy === "fixed_daily") {
-                        if (fill >= 1) eligibleIds.add(binMeta[i]!.id);
-                    } else if (strategy === "threshold_only") {
-                        if (fill >= routing.minCollectFill) eligibleIds.add(binMeta[i]!.id);
-                    } else if (strategy === "avg_rate_forecast") {
-                        if (fill >= routing.minCollectFill || shouldCollect(fill, avgPreds[i]! / 24, 24)) {
-                            eligibleIds.add(binMeta[i]!.id);
-                        }
-                    } else if (strategy === "ml_forecast") {
-                        if (fill >= routing.minCollectFill || shouldCollect(fill, mlPreds[i]! / 24, 24)) {
-                            eligibleIds.add(binMeta[i]!.id);
+                if (!(strategy === "every_3_days" && (d - warmupDays) % 3 !== 0)) {
+                    for (let i = 0; i < binMeta.length; i++) {
+                        const fill = fills[i]!;
+                        if (strategy === "fixed_daily" || strategy === "every_3_days") {
+                            if (fill >= 1) eligibleIds.add(binMeta[i]!.id);
+                        } else if (strategy === "threshold_only") {
+                            if (fill >= routing.minCollectFill) eligibleIds.add(binMeta[i]!.id);
+                        } else {
+                            const last7 = history[i]!.slice(-7);
+                            const avgInc = last7.reduce((s, v) => s + v, 0) / Math.max(1, last7.length);
+                            if (fill >= routing.minCollectFill || shouldCollect(fill, avgInc / 24, 24)) {
+                                eligibleIds.add(binMeta[i]!.id);
+                            }
                         }
                     }
                 }
 
-                // Plan route on eligible bins only (same single-truck-first planner rule for all 4)
                 const candidateBins: PlannerBin[] = binMeta
                     .map((m, i) => ({
                         id: m.id,
@@ -241,20 +234,16 @@ export const runFourWayForecastComparison = (
                     trucks,
                     { ...routing, minCollectFill: 1 },
                     thresholds,
-                    strategy === "fixed_daily" ? "baseline" : "binflow"
+                    strategy === "fixed_daily" || strategy === "every_3_days" ? "baseline" : "binflow",
+                    distanceFn
                 );
 
-                // Reset ONLY collected bins to 0
                 const collectedIds = new Set<number>();
                 for (const r of plan.rounds) {
                     for (const s of r.stops) collectedIds.add(s.id);
                 }
                 for (let i = 0; i < binMeta.length; i++) {
                     if (collectedIds.has(binMeta[i]!.id)) fills[i] = 0;
-                }
-
-                // Now add today's waste and count overflows (reaching 100% before tomorrow's visit)
-                for (let i = 0; i < binMeta.length; i++) {
                     const inc = additions[d]![i]!;
                     history[i]!.push(inc);
                     const nextFill = fills[i]! + inc;
@@ -279,9 +268,168 @@ export const runFourWayForecastComparison = (
         }
     }
 
+    // Run both ML strategies in lockstep day-by-day using ONE batched FastAPI call per day
+    // across all 10 seeds (~30 HTTP calls total instead of 300+ Python spawns!)
+    const mlStates = {
+        ml_forecast: seedSims.map((s) => ({
+            fills: s.binMeta.map((m) => m.startFill),
+            history: s.binMeta.map(() => [] as number[])
+        })),
+        ml_prob_forecast: seedSims.map((s) => ({
+            fills: s.binMeta.map((m) => m.startFill),
+            history: s.binMeta.map(() => [] as number[])
+        }))
+    };
+
+    // Warmup both ML states
+    for (let si = 0; si < seedSims.length; si++) {
+        const { binMeta, additions } = seedSims[si]!;
+        for (const stName of ["ml_forecast", "ml_prob_forecast"] as const) {
+            const st = mlStates[stName][si]!;
+            for (let d = 0; d < warmupDays; d++) {
+                for (let i = 0; i < binMeta.length; i++) {
+                    const inc = additions[d]![i]!;
+                    st.history[i]!.push(inc);
+                    st.fills[i] = Math.min(100, Math.round(st.fills[i]! + inc));
+                    if (st.fills[i]! >= routing.minCollectFill) st.fills[i] = 0;
+                }
+            }
+        }
+    }
+
+    let fastapiFailed = false;
+    for (let d = warmupDays; d < warmupDays + days; d++) {
+        const weekday = d % 7;
+        const isWeekend = getIsWeekend(weekday);
+
+        // Batch ALL (strategy × seed × bin) feature rows into a single FastAPI call per day!
+        const batchRows: MlFeatureRow[] = [];
+        const offsets: { stName: "ml_forecast" | "ml_prob_forecast"; si: number; start: number; len: number }[] = [];
+
+        for (const stName of ["ml_forecast", "ml_prob_forecast"] as const) {
+            for (let si = 0; si < seedSims.length; si++) {
+                const { binMeta } = seedSims[si]!;
+                const st = mlStates[stName][si]!;
+                const start = batchRows.length;
+                for (let i = 0; i < binMeta.length; i++) {
+                    const h = st.history[i]!;
+                    const lag1 = h[h.length - 1] ?? 0;
+                    const lag2 = h[h.length - 2] ?? lag1;
+                    const last3 = h.slice(-3);
+                    const last7 = h.slice(-7);
+                    batchRows.push({
+                        weekday,
+                        is_weekend: isWeekend,
+                        location_type: binMeta[i]!.location_type,
+                        fill_before: st.fills[i]!,
+                        lag_1_increase: round2(lag1),
+                        lag_2_increase: round2(lag2),
+                        rolling_mean_3_increase: round2(last3.reduce((s, v) => s + v, 0) / Math.max(1, last3.length)),
+                        rolling_mean_7_increase: round2(last7.reduce((s, v) => s + v, 0) / Math.max(1, last7.length))
+                    });
+                }
+                offsets.push({ stName, si, start, len: binMeta.length });
+            }
+        }
+
+        const predRes = await predictBatchFastApi(batchRows);
+        if (!predRes.available && !fastapiFailed) {
+            fastapiFailed = true;
+            mlSource = "fallback";
+            mlModel = predRes.model;
+            mlWarning = predRes.warning;
+        } else if (predRes.available) {
+            mlModel = predRes.model;
+            if (options.probThresholdOverride === undefined) {
+                probThresholdUsed = predRes.selected_prob_threshold;
+            }
+        }
+
+        for (const off of offsets) {
+            const { binMeta, additions } = seedSims[off.si]!;
+            const st = mlStates[off.stName][off.si]!;
+            const eligibleIds = new Set<number>();
+
+            for (let i = 0; i < off.len; i++) {
+                const fill = st.fills[i]!;
+                const predInc = predRes.predictions[off.start + i]!;
+                const ovProb = predRes.overflow_probabilities[off.start + i]!;
+
+                if (off.stName === "ml_forecast") {
+                    if (fill >= routing.minCollectFill || shouldCollect(fill, predInc / 24, 24)) {
+                        eligibleIds.add(binMeta[i]!.id);
+                    }
+                } else {
+                    if (fill >= routing.minCollectFill || ovProb >= probThresholdUsed) {
+                        eligibleIds.add(binMeta[i]!.id);
+                    }
+                }
+            }
+
+            const candidateBins: PlannerBin[] = binMeta
+                .map((m, i) => ({
+                    id: m.id,
+                    name: m.name,
+                    latitude: Number(m.latitude),
+                    longitude: Number(m.longitude),
+                    fill_level: st.fills[i]!,
+                    max_waste_capacity_kg: Number(m.max_waste_capacity_kg || 100),
+                    estimated_waste_kg: round2((st.fills[i]! * Number(m.max_waste_capacity_kg || 100)) / 100)
+                }))
+                .filter((b) => eligibleIds.has(b.id));
+
+            const plan = planFleet(
+                candidateBins,
+                trucks,
+                { ...routing, minCollectFill: 1 },
+                thresholds,
+                "binflow",
+                distanceFn
+            );
+
+            const collectedIds = new Set<number>();
+            for (const r of plan.rounds) {
+                for (const s of r.stops) collectedIds.add(s.id);
+            }
+            for (let i = 0; i < off.len; i++) {
+                if (collectedIds.has(binMeta[i]!.id)) st.fills[i] = 0;
+                const inc = additions[d]![i]!;
+                st.history[i]!.push(inc);
+                const nextFill = st.fills[i]! + inc;
+                if (nextFill >= 100) {
+                    results[off.stName].overflows += 1;
+                    st.fills[i] = 100;
+                } else {
+                    st.fills[i] = Math.round(nextFill);
+                }
+            }
+
+            const exactFuel = plan.metrics.distance_km * routing.fuelLitresPerKm * routing.fuelCostPerLitre;
+            const exactTruck = plan.metrics.trucks_used * routing.truckCostPerDay;
+            results[off.stName].trucks_used += plan.metrics.trucks_used;
+            results[off.stName].distance_km += plan.metrics.distance_km;
+            results[off.stName].fleet_time_min += plan.metrics.fleet_time_min;
+            results[off.stName].fuel_cost += exactFuel;
+            results[off.stName].truck_cost += exactTruck;
+            results[off.stName].total_cost += exactFuel + exactTruck;
+            results[off.stName].bins_collected += plan.metrics.bins_collected;
+        }
+    }
+
     const totalDays = days * seeds.length;
+    const methods = {} as Record<StrategyName, ForecastDailyMetrics>;
+    for (const s of strategies) {
+        methods[s] = avgAcc(results[s], totalDays);
+    }
+
     return {
         data_source: "simulated",
+        ml_source: mlSource,
+        ml_model: mlModel,
+        ml_warning: mlWarning,
+        prob_threshold_used: probThresholdUsed,
+        runtime_ms: Date.now() - t0,
+        distance_meta: options.distanceMeta,
         params: {
             days,
             seeds,
@@ -291,12 +439,7 @@ export const runFourWayForecastComparison = (
             bin_count: baseBins.length,
             truck_count: trucks.length
         },
-        methods: {
-            fixed_daily: avgAcc(results.fixed_daily, totalDays),
-            threshold_only: avgAcc(results.threshold_only, totalDays),
-            avg_rate_forecast: avgAcc(results.avg_rate_forecast, totalDays),
-            ml_forecast: avgAcc(results.ml_forecast, totalDays)
-        },
+        methods,
         generated_at: new Date().toISOString()
     };
 };
