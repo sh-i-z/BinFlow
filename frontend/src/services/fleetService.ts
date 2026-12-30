@@ -1,10 +1,28 @@
 import { API_URL } from "../config/api";
 import type { FleetTruck, PlannedRoundSummary, TruckStatus } from "../types/fleet";
 
+export interface FleetRequirementReport {
+    status: "sufficient" | "insufficient" | "excess" | "fully_utilised";
+    max_fleet_size: number;
+    registered_trucks: number;
+    available_trucks: number;
+    maintenance_trucks: number;
+    required_trucks: number;
+    dispatched_trucks: number;
+    standby_trucks: number;
+    shortage_trucks: number;
+    total_demand_kg: number;
+    available_capacity_kg: number;
+    critical_bins_count: number;
+    headline: string;
+    reasons: string[];
+}
+
 export type FleetPlanResponse = {
     trucks: FleetTruck[];
     rounds: PlannedRoundSummary[];
     unassignedBins: { id: number; name: string }[];
+    fleet_requirement?: FleetRequirementReport;
     metrics: {
         distance_km: number;
         fleet_time_min: number;
@@ -72,4 +90,34 @@ export const updateTruckStatus = async (
         body: JSON.stringify({ status }),
     });
     if (!res.ok) throw new Error(`Failed to update truck status (${res.status})`);
+};
+
+export const createTruck = async (payload: {
+    truck_code: string;
+    capacity_kg: number;
+    depot_latitude: number;
+    depot_longitude: number;
+    shift_duration_minutes: number;
+    status: TruckStatus;
+}): Promise<FleetTruck> => {
+    const res = await fetch(`${API_URL}/trucks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(json?.message ?? `Failed to create truck (${res.status})`);
+    }
+    return normalizeTruck(json.truck ?? json);
+};
+
+export const deleteTruck = async (truckId: number): Promise<void> => {
+    const res = await fetch(`${API_URL}/trucks/${truckId}`, {
+        method: "DELETE",
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(json?.message ?? `Failed to delete truck (${res.status})`);
+    }
 };
