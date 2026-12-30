@@ -1,5 +1,6 @@
 import { API_URL } from "../config/api";
 import type { SimulationStatus } from "../types/config";
+import { getAdminActionHeaders } from "./adminAction";
 
 export const getSimulationStatus = async (): Promise<SimulationStatus> => {
     const res = await fetch(`${API_URL}/simulation/status`);
@@ -37,7 +38,7 @@ export const resetSimulation = async (
 ): Promise<{ updatedCount: number; status: SimulationStatus }> => {
     const res = await fetch(`${API_URL}/simulation/reset`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAdminActionHeaders() },
         body: JSON.stringify({ mode }),
     });
     if (!res.ok) throw new Error(`Failed to reset simulation (${res.status})`);
