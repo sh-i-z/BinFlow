@@ -1,11 +1,14 @@
 import { Fragment, useEffect } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Marker, Polyline, Tooltip, useMap } from "react-leaflet";
+import { Truck } from "@phosphor-icons/react";
 import L from "leaflet";
 import type { TruckSimView } from "../hooks/useMultiTruckSim";
 import type { LatLng } from "../services/roadPath";
 
-const TRUCK_SVG =
-    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>';
+const TRUCK_SVG = renderToStaticMarkup(
+    <Truck size={16} weight="duotone" color="currentColor" aria-hidden="true" />
+);
 
 const truckIcon = (focused: boolean) =>
     L.divIcon({
