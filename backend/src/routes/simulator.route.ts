@@ -2,7 +2,8 @@ import { Router, Request, Response } from "express";
 import { pool } from "../config/db";
 import { getAppConfig } from "../services/configService";
 import { generateCityBins } from "../simulator/cityGenerator";
-import { simulateBinFill } from "../simulator/fillSimulator";
+import { computeEffectiveTickRate, getIsWeekend } from "../simulator/fillModel";
+import { stepStoredBinFill } from "../simulator/simulationEngine";
 
 const router = Router();
 
@@ -100,15 +101,26 @@ router.post("/simulate", async (req: Request, res: Response) => {
 
         const updatedBins = [];
 
+        const nowDay = new Date().getDay();
+        const isWeekend = getIsWeekend((nowDay + 6) % 7);
+
         for (const bin of result.rows) {
+            const binId = Number(bin.id);
             const baseRate = overrideRate !== undefined
                 ? overrideRate
-                : Number(bin.fill_rate_per_tick ?? 2);
+                : computeEffectiveTickRate(Number(bin.fill_rate_per_tick ?? 0.3), {
+                    binId,
+                    locationType: bin.location_type,
+                    isWeekend,
+                    wasteType: bin.waste_type,
+                    capacityKg: Number(bin.max_waste_capacity_kg ?? 100)
+                });
 
-            const newFillLevel = simulateBinFill(
+            const newFillLevel = stepStoredBinFill(
+                binId,
                 Number(bin.fill_level),
                 baseRate,
-                config.simulation.jitter
+                overrideRate !== undefined ? Math.min(config.simulation.jitter, overrideRate * 0.25) : config.simulation.jitter
             );
 
             const updated = await client.query(
