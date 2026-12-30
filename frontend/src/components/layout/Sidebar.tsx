@@ -38,11 +38,11 @@ export default function Sidebar({
         .slice(0, QUEUE_SIZE);
 
     const NAV = [
-        { icon: "home", label: "All bins", sub: label(bins.length), value: null as string | null },
-        { icon: "flame", label: "Critical", sub: label(count("Critical")), value: "Critical" },
-        { icon: "claw", label: "High", sub: label(count("High")), value: "High" },
-        { icon: "wave", label: "Medium", sub: label(count("Medium")), value: "Medium" },
-        { icon: "mask", label: "Low", sub: label(count("Low")), value: "Low" },
+        { icon: "bins", label: "All bins", sub: label(bins.length), value: null as string | null },
+        { icon: "warning", label: "Critical", sub: label(count("Critical")), value: "Critical" },
+        { icon: "fire", label: "High", sub: label(count("High")), value: "High" },
+        { icon: "activity", label: "Medium", sub: label(count("Medium")), value: "Medium" },
+        { icon: "checkCircle", label: "Low", sub: label(count("Low")), value: "Low" },
     ];
 
     return (
