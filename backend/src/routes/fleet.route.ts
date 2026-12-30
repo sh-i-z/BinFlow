@@ -11,6 +11,7 @@ router.get("/trucks", async (_req: Request, res: Response) => {
             trucks: plan.trucks,
             unassignedBins: plan.unassignedBins.length,
             metrics: plan.metrics,
+            fleet_requirement: plan.fleet_requirement,
             generated_at: plan.generated_at
         });
     } catch (error) {
