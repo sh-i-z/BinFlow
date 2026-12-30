@@ -6,8 +6,11 @@ import {
     planFleet,
     type PlannerBin
 } from "./fleetPlanner";
+import { computeFleetRequirement } from "./fleetRequirement";
+import { MAX_FLEET_SIZE } from "./truckService";
 import { buildRoadDistanceProvider } from "./roadDistanceService";
 import { run30DayComparison } from "./simulation30Day";
+import { TICKS_PER_SIM_DAY } from "./readingsService";
 import { calculateDistance } from "../utils/distance";
 
 export const fetchPlannerBins = async (): Promise<PlannerBin[]> => {
@@ -71,8 +74,18 @@ export const getLiveFleetPlan = async () => {
         road.distanceFn
     );
 
+    const fleetRequirement = computeFleetRequirement({
+        registeredTrucks: plan.trucks,
+        demandBins: bins,
+        unassignedBinsCount: plan.unassignedBins.length,
+        minCollectFill: config.routing.minCollectFill,
+        criticalThreshold: config.priorityThresholds.highMax,
+        maxFleetSize: MAX_FLEET_SIZE
+    });
+
     return {
         ...plan,
+        fleet_requirement: fleetRequirement,
         distance_meta: road.meta,
         config: {
             routing: config.routing,
@@ -133,7 +146,8 @@ export const getLiveSimulation30 = async (overrides: {
 
     const simOpts = {
         days: overrides.days ?? 30,
-        seeds: overrides.seeds ?? 10
+        seeds: overrides.seeds ?? 10,
+        dailyRateFactor: TICKS_PER_SIM_DAY
     };
 
     const roadReport = run30DayComparison(
