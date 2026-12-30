@@ -62,6 +62,7 @@ const bootstrap = async () => {
     } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("Database initialization failed:", msg);
+        process.exit(1);
     }
 
     app.listen(PORT, () => {
