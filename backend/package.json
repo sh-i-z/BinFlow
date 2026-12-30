@@ -8,7 +8,7 @@
     "start": "tsx src/server.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/utils/binPriority.test.ts src/simulator/fillSimulator.test.ts src/services/fleetPlanner.test.ts src/services/simulation30Day.test.ts src/services/forecast.test.ts"
+    "test": "tsx --test src/utils/binPriority.test.ts src/simulator/fillSimulator.test.ts src/services/fleetPlanner.test.ts src/services/fleetRequirement.test.ts src/services/simulation30Day.test.ts src/services/forecast.test.ts"
   },
   "keywords": [],
   "author": "",

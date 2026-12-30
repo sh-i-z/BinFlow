@@ -1,0 +1,52 @@
+{
+  "data_source": "zenodo_real_Deliver_data",
+  "best_fill_model": "hist_gradient_boosting",
+  "best_overflow_model": "hist_gradient_boosting",
+  "overflow_threshold_f1": 0.214,
+  "numeric_features": [
+    "fill_level",
+    "fill_lag_6h",
+    "fill_lag_12h",
+    "fill_lag_24h",
+    "fill_lag_48h",
+    "rate_6h",
+    "rate_24h",
+    "roll_mean_24h",
+    "roll_std_24h",
+    "roll_mean_72h",
+    "roll_rate_mean_72h",
+    "hours_since_collection",
+    "hour",
+    "weekday",
+    "is_weekend",
+    "month",
+    "capacity_l"
+  ],
+  "categorical_features": [
+    "waste_type"
+  ],
+  "all_features": [
+    "fill_level",
+    "fill_lag_6h",
+    "fill_lag_12h",
+    "fill_lag_24h",
+    "fill_lag_48h",
+    "rate_6h",
+    "rate_24h",
+    "roll_mean_24h",
+    "roll_std_24h",
+    "roll_mean_72h",
+    "roll_rate_mean_72h",
+    "hours_since_collection",
+    "hour",
+    "weekday",
+    "is_weekend",
+    "month",
+    "capacity_l",
+    "waste_type"
+  ],
+  "residual_std_24h": 22.8045,
+  "positive_overflow_rate_test": 0.0983,
+  "trained_at": "2026-12-29T17:04:59.702736+00:00",
+  "has_lightgbm": true
+}

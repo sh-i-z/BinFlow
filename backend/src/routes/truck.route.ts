@@ -12,7 +12,8 @@ import {
     getAllTrucks,
     getTruckById,
     updateTruck,
-    deleteTruck
+    deleteTruck,
+    MAX_FLEET_SIZE
 } from "../services/truckService";
 
 const router = Router();
@@ -20,6 +21,13 @@ const router = Router();
 // CREATE TRUCK
 router.post("/", async (req: Request, res: Response) => {
     try {
+        const existing = await getAllTrucks();
+        if (existing.length >= MAX_FLEET_SIZE) {
+            return res.status(409).json({
+                message: `Maximum fleet capacity reached (${MAX_FLEET_SIZE} trucks).`
+            });
+        }
+
         const validation = createTruckSchema.safeParse(req.body);
 
         if (!validation.success) {

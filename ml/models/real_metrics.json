@@ -1,0 +1,205 @@
+{
+  "meta": {
+    "data_source": "zenodo_real_Deliver_data",
+    "best_fill_model": "hist_gradient_boosting",
+    "best_overflow_model": "hist_gradient_boosting",
+    "overflow_threshold_f1": 0.214,
+    "numeric_features": [
+      "fill_level",
+      "fill_lag_6h",
+      "fill_lag_12h",
+      "fill_lag_24h",
+      "fill_lag_48h",
+      "rate_6h",
+      "rate_24h",
+      "roll_mean_24h",
+      "roll_std_24h",
+      "roll_mean_72h",
+      "roll_rate_mean_72h",
+      "hours_since_collection",
+      "hour",
+      "weekday",
+      "is_weekend",
+      "month",
+      "capacity_l"
+    ],
+    "categorical_features": [
+      "waste_type"
+    ],
+    "all_features": [
+      "fill_level",
+      "fill_lag_6h",
+      "fill_lag_12h",
+      "fill_lag_24h",
+      "fill_lag_48h",
+      "rate_6h",
+      "rate_24h",
+      "roll_mean_24h",
+      "roll_std_24h",
+      "roll_mean_72h",
+      "roll_rate_mean_72h",
+      "hours_since_collection",
+      "hour",
+      "weekday",
+      "is_weekend",
+      "month",
+      "capacity_l",
+      "waste_type"
+    ],
+    "residual_std_24h": 22.8045,
+    "positive_overflow_rate_test": 0.0983,
+    "trained_at": "2026-12-29T17:04:59.702736+00:00",
+    "has_lightgbm": true
+  },
+  "splits": {
+    "train_rows": 404183,
+    "val_rows": 86502,
+    "test_rows": 86585,
+    "train_end": "2023-01-21 18:00:00",
+    "val_end": "2023-06-17 00:00:00",
+    "unseen_container_count": 96,
+    "unseen_test_rows": 18091
+  },
+  "regression_24h": {
+    "persistence_baseline": {
+      "val": {
+        "mae": 15.319,
+        "rmse": 26.107,
+        "r2": 0.0376
+      },
+      "test": {
+        "mae": 15.447,
+        "rmse": 26.233,
+        "r2": 0.1658
+      }
+    },
+    "linear_regression": {
+      "val": {
+        "mae": 16.998,
+        "rmse": 22.876,
+        "r2": 0.261
+      },
+      "test": {
+        "mae": 17.83,
+        "rmse": 23.732,
+        "r2": 0.3173
+      }
+    },
+    "random_forest": {
+      "val": {
+        "mae": 15.296,
+        "rmse": 21.195,
+        "r2": 0.3657
+      },
+      "test": {
+        "mae": 17.133,
+        "rmse": 23.519,
+        "r2": 0.3295
+      }
+    },
+    "hist_gradient_boosting": {
+      "val": {
+        "mae": 15.136,
+        "rmse": 20.721,
+        "r2": 0.3937
+      },
+      "test": {
+        "mae": 16.951,
+        "rmse": 22.938,
+        "r2": 0.3623
+      }
+    },
+    "lightgbm": {
+      "val": {
+        "mae": 15.21,
+        "rmse": 20.848,
+        "r2": 0.3863
+      },
+      "test": {
+        "mae": 17.041,
+        "rmse": 23.065,
+        "r2": 0.3552
+      }
+    }
+  },
+  "unseen_container_24h": {
+    "mae": 16.801,
+    "rmse": 22.874,
+    "r2": 0.3216
+  },
+  "multi_horizon": {
+    "6h": {
+      "test_rows": 39363,
+      "model": {
+        "mae": 14.077,
+        "rmse": 19.272,
+        "r2": 0.5653
+      },
+      "persistence": {
+        "mae": 11.222,
+        "rmse": 20.754,
+        "r2": 0.4958
+      }
+    },
+    "12h": {
+      "test_rows": 35292,
+      "model": {
+        "mae": 16.664,
+        "rmse": 21.763,
+        "r2": 0.4484
+      },
+      "persistence": {
+        "mae": 13.18,
+        "rmse": 22.936,
+        "r2": 0.3873
+      }
+    },
+    "24h": {
+      "test_rows": 86585,
+      "model": {
+        "mae": 17.015,
+        "rmse": 22.999,
+        "r2": 0.3589
+      },
+      "persistence": {
+        "mae": 15.447,
+        "rmse": 26.233,
+        "r2": 0.1658
+      }
+    }
+  },
+  "overflow_classification_24h": {
+    "logistic_regression": {
+      "val_pr_auc": 0.321,
+      "val_f1_threshold": 0.818,
+      "test_precision": 0.5409,
+      "test_recall": 0.5873,
+      "test_f1": 0.5632,
+      "test_pr_auc": 0.4483,
+      "test_brier": 0.1788
+    },
+    "hist_gradient_boosting": {
+      "val_pr_auc": 0.4285,
+      "val_f1_threshold": 0.214,
+      "test_precision": 0.5529,
+      "test_recall": 0.6014,
+      "test_f1": 0.5761,
+      "test_pr_auc": 0.6206,
+      "test_brier": 0.0577
+    },
+    "lightgbm": {
+      "val_pr_auc": 0.4255,
+      "val_f1_threshold": 0.21,
+      "test_precision": 0.5508,
+      "test_recall": 0.6059,
+      "test_f1": 0.577,
+      "test_pr_auc": 0.6276,
+      "test_brier": 0.0573
+    }
+  },
+  "charts": [
+    "08_model_comparison_mae_rmse_r2.png",
+    "09_actual_vs_predicted_and_residuals.png",
+    "10_overflow_pr_curve.png"
+  ]
+}

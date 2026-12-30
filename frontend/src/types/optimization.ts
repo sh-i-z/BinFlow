@@ -132,3 +132,98 @@ export type Simulation30Report = {
     }[];
     generated_at: string;
 };
+
+export type StrategyName =
+    | "fixed_daily"
+    | "every_3_days"
+    | "threshold_only"
+    | "avg_rate_forecast"
+    | "ml_forecast"
+    | "ml_prob_forecast";
+
+export type SixWayForecastReport = {
+    data_source: "simulated";
+    ml_source: "fastapi" | "fallback";
+    ml_model: string;
+    ml_warning?: string;
+    prob_threshold_used: number;
+    runtime_ms: number;
+    distance_meta?: DistanceMatrixMeta;
+    params: {
+        days: number;
+        seeds: number[];
+        threshold: number;
+        fuel_cost_per_litre: number;
+        truck_cost_per_day: number;
+        bin_count: number;
+        truck_count: number;
+    };
+    methods: Record<StrategyName, DailyAverageMetrics>;
+    generated_at: string;
+};
+
+export type ModelMaeStats = {
+    mean: number;
+    std: number;
+    min?: number;
+    max?: number;
+};
+
+export type MlStatusResponse = {
+    health: {
+        available: boolean;
+        status: string;
+        active_model_name?: string | null;
+        last_trained_at?: string | null;
+        val_mae?: number | null;
+        residual_std?: number | null;
+        selected_prob_threshold?: number | null;
+        warning?: string;
+    };
+    metrics: {
+        best_model?: string;
+        cv_mae_time_series_5fold?: Record<string, ModelMaeStats>;
+        test_mae_10_unseen_seeds?: Record<string, ModelMaeStats>;
+        prob_threshold_selection?: {
+            selected_threshold: number;
+            validation_recall: number;
+            validation_fp_rate: number;
+        };
+        calibration_on_10_unseen_seeds?: {
+            brier_score: number;
+            reliability_bins: {
+                range: string;
+                count: number;
+                mean_predicted: number;
+                actual_rate: number;
+            }[];
+        };
+        last_trained_at?: string;
+    } | null;
+    monitoring: {
+        total_predictions: number;
+        pending_predictions: number;
+        skipped_collected: number;
+        skipped_saturated: number;
+        matched_predictions: number;
+        rolling_mae: number | null;
+        retrain_mae_threshold: number;
+        drift_detected: boolean;
+    };
+    checked_at: string;
+};
+
+export type BinForecast = {
+    bin_id: number;
+    location_type: string;
+    predicted_increase_24h: number;
+    predicted_fill_24h: number;
+    overflow_probability: number;
+};
+
+export type BinForecastsResponse = {
+    source: "fastapi" | "fallback";
+    model: string;
+    warning?: string;
+    forecasts: BinForecast[];
+};

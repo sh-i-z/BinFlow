@@ -1,17 +1,30 @@
 import { pool } from "../config/db";
 import { getAppConfig } from "../services/configService";
-import { clearReadings, saveReadingsForTick, SIM_DAYS_PER_TICK } from "../services/readingsService";
+import {
+    clearReadings,
+    saveReadingsForTick,
+    SIM_DAYS_PER_TICK
+} from "../services/readingsService";
 import {
     clearPendingPredictions,
     logPredictionsFromTick,
     maybeRetrainOnDrift,
     resolveDuePredictions
 } from "../services/monitoringService";
-import { assignLocationType, getIsWeekend, getWeekendMultiplier, type LocationType } from "./fillModel";
 import {
+    computeEffectiveTickRate,
+    getIsWeekend,
+    normalizeLocationType
+} from "./fillModel";
+import {
+    advanceBinFill,
+    DEFAULT_FILL_JITTER,
+    DEFAULT_MAX_FILL_RATE,
+    DEFAULT_MIN_FILL_RATE,
+    DEFAULT_RESET_MAX_FILL,
+    DEFAULT_RESET_MIN_FILL,
     pickBinFillRate,
-    pickResetFillLevel,
-    simulateBinFill
+    pickResetFillLevel
 } from "./fillSimulator";
 
 let simulationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -20,13 +33,52 @@ let isRunning = false;
 let speed = 1;
 let baseIntervalMs = 7000;
 let allowedSpeeds: number[] = [1, 2, 4];
-let jitter = 0.6;
-let minRate = 0.8;
-let maxRate = 4.2;
-let resetMinFill = 10;
-let resetMaxFill = 90;
+let jitter = DEFAULT_FILL_JITTER;
+let minRate = DEFAULT_MIN_FILL_RATE;
+let maxRate = DEFAULT_MAX_FILL_RATE;
+let resetMinFill = DEFAULT_RESET_MIN_FILL;
+let resetMaxFill = DEFAULT_RESET_MAX_FILL;
 let tickCount = 0;
 let lastTickAt: string | null = null;
+
+// Tracks sub-integer fractional fill accumulation per bin so gradual rates
+// (e.g. 0.15-0.48% per tick) advance smoothly on integer DB fill columns.
+const fillCarryByBin = new Map<number, number>();
+const lastObservedFillByBin = new Map<number, number>();
+
+export const resetBinFillCarry = (binId?: number): void => {
+    if (binId === undefined) {
+        fillCarryByBin.clear();
+        lastObservedFillByBin.clear();
+        return;
+    }
+    fillCarryByBin.delete(binId);
+    lastObservedFillByBin.delete(binId);
+};
+
+export const stepStoredBinFill = (
+    binId: number,
+    currentFill: number,
+    effectiveRate: number,
+    stepJitter: number
+): number => {
+    const prevObserved = lastObservedFillByBin.get(binId);
+    const prevCarry =
+        currentFill === 0 || (prevObserved !== undefined && currentFill < prevObserved)
+            ? 0
+            : (fillCarryByBin.get(binId) ?? 0);
+
+    const { fillLevel: newFillLevel, remainder } = advanceBinFill(
+        currentFill,
+        prevCarry,
+        effectiveRate,
+        stepJitter
+    );
+
+    fillCarryByBin.set(binId, remainder);
+    lastObservedFillByBin.set(binId, newFillLevel);
+    return newFillLevel;
+};
 
 const getEffectiveIntervalMs = (): number =>
     Math.max(500, Math.round(baseIntervalMs / Math.max(0.25, speed)));
@@ -81,32 +133,42 @@ export const runSimulationTick = async (
             fill_level: number;
             fill_rate_per_tick: string;
             location_type: string;
+            waste_type: string | null;
+            max_waste_capacity_kg: string | null;
         }>(
-            "SELECT id, fill_level, fill_rate_per_tick, location_type FROM bins ORDER BY id ASC"
+            `SELECT id, fill_level, fill_rate_per_tick, location_type, waste_type, max_waste_capacity_kg
+             FROM bins
+             ORDER BY id ASC`
         );
 
         let updatedCount = 0;
         const tickReadings: { binId: number; fillLevel: number }[] = [];
-        const simDay = Math.floor((tickCount + 1) * 0.1);
+        const simDay = Math.floor((tickCount + 1) * SIM_DAYS_PER_TICK);
         const weekday = simDay % 7;
         const isWeekend = getIsWeekend(weekday);
 
         for (const bin of result.rows) {
-            const loc = (["market", "office", "residential", "park"].includes(bin.location_type)
-                ? bin.location_type
-                : assignLocationType(Number(bin.id))) as LocationType;
-            const wkndMult = getWeekendMultiplier(loc, isWeekend);
+            const binId = Number(bin.id);
+            const currentFill = Number(bin.fill_level);
+            const loc = normalizeLocationType(bin.location_type, binId);
             const baseRate = overrideRate !== undefined
                 ? overrideRate
-                : Number(bin.fill_rate_per_tick ?? 2) * wkndMult;
+                : computeEffectiveTickRate(Number(bin.fill_rate_per_tick ?? 0.3), {
+                    binId,
+                    locationType: loc,
+                    isWeekend,
+                    wasteType: bin.waste_type,
+                    capacityKg: Number(bin.max_waste_capacity_kg ?? 100)
+                });
 
-            const newFillLevel = simulateBinFill(
-                Number(bin.fill_level),
+            const newFillLevel = stepStoredBinFill(
+                binId,
+                currentFill,
                 baseRate,
-                jitter
+                overrideRate !== undefined ? Math.min(jitter, overrideRate * 0.25) : jitter
             );
 
-            if (newFillLevel !== Number(bin.fill_level)) {
+            if (newFillLevel !== currentFill) {
                 await client.query(
                     "UPDATE bins SET fill_level = $1 WHERE id = $2",
                     [newFillLevel, bin.id]
@@ -115,7 +177,7 @@ export const runSimulationTick = async (
             }
 
             tickReadings.push({
-                binId: Number(bin.id),
+                binId,
                 fillLevel: newFillLevel
             });
         }
@@ -132,13 +194,15 @@ export const runSimulationTick = async (
         tickCount = nextTick;
         lastTickAt = new Date().toISOString();
 
-        // Automatically log 24h predictions once per simulated day (every 10 ticks, plus tick 1)
-        if (nextTick === 1 || nextTick % 10 === 0) {
+        // Automatically log 24h predictions at tick 1 and every 15 ticks (0.25 sim day)
+        if (nextTick === 1 || nextTick % 15 === 0) {
             const predBins = result.rows.map((bin, i) => ({
                 id: Number(bin.id),
                 fill_level: tickReadings[i]?.fillLevel ?? Number(bin.fill_level),
-                fill_rate_per_tick: Number(bin.fill_rate_per_tick ?? 2),
+                fill_rate_per_tick: Number(bin.fill_rate_per_tick ?? 0.3),
                 location_type: bin.location_type,
+                waste_type: bin.waste_type,
+                max_waste_capacity_kg: Number(bin.max_waste_capacity_kg ?? 100),
             }));
             void logPredictionsFromTick(predBins, currentSimDay, nextTick);
         }
@@ -170,7 +234,7 @@ export const startSimulation = async (): Promise<void> => {
 
     isRunning = true;
     console.log(
-        `Automatic simulation started (base interval ${baseIntervalMs}ms, speed ${speed}x).`
+        `Automatic simulation started (base interval ${baseIntervalMs}ms, speed ${speed}x, rates ${minRate}-${maxRate}%/tick).`
     );
     scheduleNextTick();
 };
@@ -205,7 +269,7 @@ export const setSimulationSpeed = (newSpeed: number): number => {
 
 /**
  * Resets bin fill levels ONLY when explicitly requested via POST /simulation/reset.
- * Never deletes bins or trucks. Reassigns varied per-bin fill rates.
+ * Never deletes bins or trucks. Reassigns varied per-bin gradual fill rates.
  */
 export const resetSimulation = async (
     mode: "spread" | "zero" = "spread"
@@ -237,6 +301,7 @@ export const resetSimulation = async (
 
         await client.query("COMMIT");
 
+        resetBinFillCarry();
         tickCount = 0;
         lastTickAt = new Date().toISOString();
         console.log(`Simulation reset (${mode}) completed for ${result.rows.length} bins.`);

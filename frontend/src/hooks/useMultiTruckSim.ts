@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getFleetPlan } from "../services/fleetService";
+import { getOpsState } from "../services/operationsService";
 import { getRoadPath, type LatLng } from "../services/roadPath";
 import type { TruckRoute } from "../types/route";
 
@@ -227,29 +228,69 @@ export function useMultiTruckSim({
         syncView(truckId);
 
         try {
-            const plan = await getFleetPlan();
-            const truckPlan = plan.trucks.find((t) => t.id === truckId);
-            const firstRound = truckPlan?.rounds[0];
-
-            if (!truckPlan || !firstRound || firstRound.stops.length === 0) {
-                statesRef.current.set(truckId, {
-                    ...emptyState(currentSpeed),
-                    status: "empty",
-                });
-                syncView(truckId);
-                return;
+            // Single source of truth: prefer the saved PostgreSQL route assignment from Routes/Ops
+            // so trucks assigned on the Routes page always load their exact stops on the Dashboard.
+            let route: TruckRoute | null = null;
+            try {
+                const ops = await getOpsState();
+                const saved = ops.assignments.find((a) => Number(a.truck_id) === Number(truckId));
+                if (saved && saved.stops_json && saved.stops_json.length > 0) {
+                    const remainingStops = saved.stops_json.filter((s) => s.status === "planned");
+                    const stopsToPlot = remainingStops.length > 0 ? remainingStops : saved.stops_json;
+                    const depotLat = Number(saved.depot_latitude ?? stopsToPlot[0].latitude);
+                    const depotLng = Number(saved.depot_longitude ?? stopsToPlot[0].longitude);
+                    route = {
+                        depot: { latitude: depotLat, longitude: depotLng },
+                        truckId: Number(saved.truck_id),
+                        truckCode: saved.truck_code,
+                        totalStops: stopsToPlot.length,
+                        totalDistance: Number(saved.distance_km),
+                        loadKg: Number(saved.load_kg),
+                        capacityKg: Number(saved.capacity_kg),
+                        route: stopsToPlot.map((s) => ({
+                            id: s.id,
+                            name: s.name,
+                            latitude: Number(s.latitude),
+                            longitude: Number(s.longitude),
+                            fill_level: Number(s.fill_level),
+                            max_waste_capacity_kg: Number(s.estimated_waste_kg) > 0 && s.fill_level > 0
+                                ? Math.round((Number(s.estimated_waste_kg) * 100) / s.fill_level)
+                                : 100,
+                            estimated_waste_kg: Number(s.estimated_waste_kg ?? 0),
+                            priority: (s.priority as TruckRoute["route"][number]["priority"]) || "high",
+                            distanceFromPrevKm: 0,
+                        })),
+                    };
+                }
+            } catch {
+                // Fall back to live fleet plan if /ops/state is temporarily unavailable
             }
 
-            const route: TruckRoute = {
-                depot: firstRound.depot,
-                truckId: truckPlan.id,
-                truckCode: truckPlan.truck_code,
-                totalStops: firstRound.stops.length,
-                totalDistance: firstRound.distance_km,
-                loadKg: firstRound.load_kg,
-                capacityKg: truckPlan.capacity_kg,
-                route: firstRound.stops,
-            };
+            if (!route) {
+                const plan = await getFleetPlan();
+                const truckPlan = plan.trucks.find((t) => t.id === truckId);
+                const firstRound = truckPlan?.rounds[0];
+
+                if (!truckPlan || !firstRound || firstRound.stops.length === 0) {
+                    statesRef.current.set(truckId, {
+                        ...emptyState(currentSpeed),
+                        status: "empty",
+                    });
+                    syncView(truckId);
+                    return;
+                }
+
+                route = {
+                    depot: firstRound.depot,
+                    truckId: truckPlan.id,
+                    truckCode: truckPlan.truck_code,
+                    totalStops: firstRound.stops.length,
+                    totalDistance: firstRound.distance_km,
+                    loadKg: firstRound.load_kg,
+                    capacityKg: truckPlan.capacity_kg,
+                    route: firstRound.stops,
+                };
+            }
 
             // Route leaves from depot, visits assigned stops, and returns to depot
             const waypoints: LatLng[] = [

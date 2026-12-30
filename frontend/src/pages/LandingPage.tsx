@@ -1,274 +1,302 @@
 import { useEffect, useState } from "react";
+import { Recycle } from "@phosphor-icons/react";
 import "../atlas.css";
 import Icon from "../components/layout/Icon";
-import { getSimulation30 } from "../services/optimizationService";
-import type { Simulation30Report } from "../types/optimization";
-
-const formatDelta = (d: number) => ({
-    text: d === 0 ? "0.0%" : `${d > 0 ? "+" : ""}${d.toFixed(1)}%`,
-    cls: d < 0 ? "g" : d > 0 ? "x" : "n",
-});
+import TenorEmbed from "../components/TenorEmbed";
+import { Badge } from "../components/ui/badge";
+import { Card, CardContent } from "../components/ui/card";
+import { useTheme } from "../hooks/useTheme";
+import { getSimulation30Forecast } from "../services/optimizationService";
+import type { SixWayForecastReport } from "../types/optimization";
 
 const STEPS = [
     {
         num: "01",
-        title: "Track fill levels",
-        body: "Each bin stores its location, capacity, fill level (0–100%), and its own fill rate in PostgreSQL. A background simulator ticks fill levels forward, with pause, speed, and reset controls.",
+        tone: "green",
+        title: "Track bin fill levels",
+        body: "Each bin stores its location, type (market, office, residential, park), capacity, and fill level in PostgreSQL.",
     },
     {
         num: "02",
-        title: "Rank priority",
-        body: "Bins are grouped into Low, Medium, High, and Critical priorities using thresholds stored in the database config table. A Min-Heap ranks the most urgent bins first.",
+        tone: "orange",
+        title: "Predict overflow risk",
+        body: "A FastAPI ML service forecasts each bin's 24-hour fill and estimates the chance it will overflow before the next visit.",
     },
     {
         num: "03",
-        title: "Use as few trucks as needed",
-        body: "One truck takes multiple rounds up to its shift limit, returning to its depot whenever full. Another truck is dispatched only when remaining bins do not fit. No bin is assigned twice.",
+        tone: "green",
+        title: "Use fewer trucks & routes",
+        body: "One truck takes multiple rounds up to its shift limit, returning to its depot when full. Another truck leaves only when needed.",
     },
     {
         num: "04",
-        title: "Watch it live on the map",
-        body: "The overview map draws bins, H3 hexagonal zones, and road paths from OSRM. You can switch between trucks without losing progress or toggle Auto dispatch.",
+        tone: "orange",
+        title: "Monitor live on the map",
+        body: "Follow bins, H3 zones, and OSRM road paths on the overview map, and check rolling error as simulated readings arrive.",
     },
 ];
 
-const STACK = [
-    { group: "Frontend", items: "React 19, TypeScript, Vite, Leaflet & React-Leaflet, h3-js" },
-    { group: "Backend", items: "Node.js, Express 5, TypeScript, Zod validation, h3-js" },
-    { group: "Database", items: "PostgreSQL (bins, trucks, app_config tables)" },
-    { group: "Routing & maps", items: "Haversine distance planner, OSRM road geometry, OpenStreetMap tiles" },
-];
-
 export default function LandingPage() {
-    const [sim30, setSim30] = useState<Simulation30Report | null>(null);
-    const [loadState, setLoadState] = useState<"loading" | "ready" | "offline">("loading");
+    const { dusk, toggleDusk } = useTheme();
+    const [activeFlow, setActiveFlow] = useState(0);
+    const [sixWay, setSixWay] = useState<SixWayForecastReport | null>(null);
+    const [offline, setOffline] = useState(false);
+
+    const FLOW_NODES = [
+        { title: "1. Live Bins", tag: "PostgreSQL", detail: "111 Delhi bins (simulated) store location, fill level, capacity, and fill rate in PostgreSQL." },
+        { title: "2. ML Forecast", tag: "FastAPI", detail: "Predicts next-24h fill level and overflow probability using historical patterns and weekday effects." },
+        { title: "3. Dispatch Plan", tag: "OR-Tools / OSRM", detail: "Filters bins ≥ threshold or high overflow risk, then builds capacity-safe truck routes." },
+        { title: "4. Driver Console", tag: "Live Ops", detail: "Drivers view their next stop, collect/skip bins, or report delays/breakdowns for reassignment." },
+        { title: "5. Analytics", tag: "Recharts + CSV", detail: "Tracks coverage, fleet load, fuel/CO₂ savings, model error, and downloadable CSV reports." },
+    ];
 
     useEffect(() => {
         let cancelled = false;
-
-        async function fetchSim() {
-            try {
-                const data = await getSimulation30();
-                if (cancelled) return;
-                setSim30(data);
-                setLoadState("ready");
-            } catch {
-                if (cancelled) return;
-                setLoadState("offline");
-            }
-        }
-
-        void fetchSim();
+        void getSimulation30Forecast()
+            .then((data) => {
+                if (!cancelled) setSixWay(data);
+            })
+            .catch(() => {
+                if (!cancelled) setOffline(true);
+            });
         return () => {
             cancelled = true;
         };
     }, []);
 
-    const sb = sim30?.baseline;
-    const s3 = sim30?.every_3_days;
-    const sf = sim30?.binflow;
-    const costDelta = sim30 ? formatDelta(sim30.diff_pct.total_cost) : null;
-    const fuelDelta = sim30 ? formatDelta(sim30.diff_pct.fuel_cost) : null;
-    const distDelta = sim30 ? formatDelta(sim30.diff_pct.distance_km) : null;
+    const dailyCost = sixWay?.methods.fixed_daily.total_cost;
+    const mlProbCost = sixWay?.methods.ml_prob_forecast.total_cost;
+    const costCutPct =
+        dailyCost && mlProbCost ? (((mlProbCost - dailyCost) / dailyCost) * 100).toFixed(1) : null;
+
+    const thOv = sixWay?.methods.threshold_only.overflows;
+    const mlProbOv = sixWay?.methods.ml_prob_forecast.overflows;
+    const ovCutPct =
+        thOv && mlProbOv !== undefined && thOv > 0
+            ? (((mlProbOv - thOv) / thOv) * 100).toFixed(0)
+            : null;
+
+    const dailyTrucks = sixWay?.methods.fixed_daily.trucks_used;
+    const mlProbTrucks = sixWay?.methods.ml_prob_forecast.trucks_used;
 
     return (
-        <div className="landing" data-light="day">
+        <div className="landing" data-light={dusk ? "dusk" : "day"}>
             <header className="ln-header">
                 <a className="ln-brand" href="#/">
-                    BinFlow
-                    <span>Smart Waste · Field Atlas</span>
+                    <Recycle className="ln-brand-icon" size={28} weight="duotone" aria-hidden="true" />
+                    <span>
+                        BinFlow
+                        <small>Smart Waste · Field Atlas</small>
+                    </span>
                 </a>
                 <nav className="ln-top-nav" aria-label="Shortcuts">
                     <a href="#/overview">Map</a>
                     <a href="#/fleet">Fleet</a>
                     <a href="#/routes">Routes</a>
+                    <a href="#/results">Results</a>
+                    <button
+                        className={`ln-theme-btn${dusk ? " on" : ""}`}
+                        aria-pressed={dusk}
+                        aria-label={dusk ? "Switch to daylight" : "Switch to dusk lighting"}
+                        onClick={toggleDusk}
+                    >
+                        <Icon name="sun" size={15} />
+                    </button>
                 </nav>
             </header>
 
             <main className="ln-main">
-                <section className="ln-hero">
-                    <div className="eyebrow">Cost-first waste collection · Prototype</div>
-                    <h1>
-                        Lower daily operating cost.
-                        <em>Fewer trucks, less fuel, no extra overflow.</em>
-                    </h1>
-                    <p className="ln-lede">
-                        BinFlow&apos;s goal is to cut daily collection cost by visiting only the bins that
-                        need pickup, filling one truck&apos;s shift before dispatching the next, and keeping
-                        overflow events from rising above fixed daily collection.
-                    </p>
-                    <div className="ln-actions">
-                        <a className="ln-cta" href="#/overview">
-                            <span>Open BinFlow</span>
-                            <Icon name="chev" size={18} />
-                        </a>
-                        <a className="ln-link" href="#/routes">
-                            Adjust settings &amp; rerun 30-day sim
-                        </a>
+                {/* Hero split: copy left, lively bin postcard right */}
+                <section className="ln-hero-split">
+                    <div className="ln-hero-copy">
+                        <h1>
+                            Collect the full bins.
+                            <em>Skip the ones that can wait.</em>
+                        </h1>
+                        <p className="ln-lede">
+                            Fixed daily rounds waste fuel and trucks on half-empty bins while busy
+                            bins still risk overflowing. BinFlow lowers daily cost with live fill
+                            tracking, overflow forecasting, and multi-truck capacity routing.
+                        </p>
+                        <div className="ln-actions">
+                            <a className="ln-cta" href="#/overview">
+                                <span>Open BinFlow</span>
+                                <Icon name="chev" size={18} />
+                            </a>
+                            <a className="ui-btn ui-btn-outline ui-btn-lg" href="#/results">
+                                See full results →
+                            </a>
+                        </div>
+                        <div className="ln-meta-line">
+                            <span>Fewer empty stops</span>
+                            <span aria-hidden="true">·</span>
+                            <span>Overflow alerts</span>
+                            <span aria-hidden="true">·</span>
+                            <span>OSRM routing</span>
+                        </div>
                     </div>
+
+                    <figure className="ln-postcard tilt-right">
+                        <span className="tape" aria-hidden="true" />
+                        <TenorEmbed
+                            postId="14768153"
+                            aspectRatio="1.18959"
+                            label="Im Garbage Trash GIF"
+                            href="https://tenor.com/view/im-garbage-trash-cute-trashcan-gif-14768153"
+                        />
+                        <figcaption>
+                            <span className="cap-tag green">Field note 01</span>
+                            Only pick up bins that actually need it.
+                        </figcaption>
+                    </figure>
                 </section>
 
+                {/* 3 big live numbers */}
                 <section className="ln-section">
-                    <div className="eyebrow">The problem</div>
-                    <h2>Fixed rounds visit half-empty bins while others overflow</h2>
-                    <div className="ln-two">
-                        <p>
-                            Fixed daily collection sends trucks to every non-empty bin regardless of fill
-                            level. Half-empty bins add unnecessary kilometres, stop time, fuel cost, and
-                            extra truck dispatches.
+                    <div className="eyebrow">Headline numbers (simulated, 30 days × 10 unseen seeds)</div>
+                    {offline ? (
+                        <p className="ln-note">
+                            Backend offline — start the backend and FastAPI services to load live numbers.
                         </p>
+                    ) : (
+                        <div className="ln-metrics-3">
+                            <Card className="ln-ui-metric">
+                                <CardContent className="ln-ui-metric-body">
+                                    <span className="ln-metric-lbl">Daily Cost Delta</span>
+                                    <b>{costCutPct ? `${costCutPct}%` : "…"}</b>
+                                    <span>
+                                        {dailyCost && mlProbCost
+                                            ? `₹${mlProbCost} vs ₹${dailyCost} / day`
+                                            : "loading…"}
+                                    </span>
+                                </CardContent>
+                            </Card>
+                            <Card className="ln-ui-metric">
+                                <CardContent className="ln-ui-metric-body">
+                                    <span className="ln-metric-lbl">Overflow Delta</span>
+                                    <b>{ovCutPct ? `${ovCutPct}%` : "…"}</b>
+                                    <span>
+                                        {thOv !== undefined && mlProbOv !== undefined
+                                            ? `${mlProbOv.toFixed(2)} vs ${thOv.toFixed(2)} / day`
+                                            : "loading…"}
+                                    </span>
+                                </CardContent>
+                            </Card>
+                            <Card className="ln-ui-metric">
+                                <CardContent className="ln-ui-metric-body">
+                                    <span className="ln-metric-lbl">Trucks / Day</span>
+                                    <b>
+                                        {mlProbTrucks !== undefined && dailyTrucks !== undefined
+                                            ? `${mlProbTrucks.toFixed(2)} vs ${dailyTrucks.toFixed(2)}`
+                                            : "…"}
+                                    </b>
+                                    <span>ML + probability vs fixed daily</span>
+                                </CardContent>
+                            </Card>
+                        </div>
+                    )}
+                    <p className="ln-note">
+                        All numbers come live from the backend simulation on <strong>simulated data</strong>. Fixed daily is still the only method with 0.00 overflows/day.
+                    </p>
+                </section>
+
+                {/* Truck dispatch banner + GIF */}
+                <section className="ln-section ln-dispatch-band">
+                    <figure className="ln-postcard tilt-left">
+                        <span className="tape orange" aria-hidden="true" />
+                        <TenorEmbed
+                            postId="26013507"
+                            aspectRatio="1.77778"
+                            label="Garbage Truck Sticker"
+                            href="https://tenor.com/view/good-morning-hi-ciao-m%C3%BCllabfuhr-m%C3%BCll-gif-26013507"
+                        />
+                        <figcaption>
+                            <span className="cap-tag orange">Field note 02</span>
+                            Fill Truck 1&apos;s shift before dispatching Truck 2.
+                        </figcaption>
+                    </figure>
+
+                    <div className="ln-dispatch-copy">
+                        <div className="eyebrow">Why BinFlow exists</div>
+                        <h2>Send trucks where waste actually is</h2>
                         <p>
-                            On the other hand, skipping bins only helps if critical bins are still collected
-                            before they hit 100%. The only fair way to judge BinFlow is to compare total
-                            cost and overflow together on identical 30-day data.
+                            Municipal routes often follow rigid schedules — emptying half-empty bins
+                            while high-traffic markets fill to 100%. BinFlow ranks urgency, predicts
+                            which bins will overflow next, and packs stops onto the fewest trucks
+                            possible within real capacity and shift limits.
                         </p>
+                        <div className="ln-mini-legend">
+                            <span><i style={{ background: "#497042" }} /> Low &amp; Medium</span>
+                            <span><i style={{ background: "#d48b1c" }} /> Filling up</span>
+                            <span><i style={{ background: "#c86022" }} /> High / Critical</span>
+                        </div>
                     </div>
                 </section>
 
+                {/* 4 steps — clean editorial ledger (no generic boxy cards) */}
                 <section className="ln-section">
                     <div className="eyebrow">How it works</div>
-                    <h2>From fill level to pickup route</h2>
-                    <div className="ln-steps">
+                    <h2>Four steps, from bin to depot</h2>
+                    <ol className="ln-ledger">
                         {STEPS.map((s) => (
-                            <article className="ln-step" key={s.num}>
-                                <span className="ln-num">{s.num}</span>
+                            <li key={s.num}>
+                                <span className={`ln-ledger-num ${s.tone}`}>{s.num}</span>
                                 <h3>{s.title}</h3>
                                 <p>{s.body}</p>
-                            </article>
+                            </li>
                         ))}
-                    </div>
+                    </ol>
                 </section>
 
+                {/* Interactive Data Flow & How to use */}
                 <section className="ln-section">
-                    <div className="eyebrow">Comparison</div>
-                    <h2>How BinFlow differs from fixed collection</h2>
-                    <div className="ln-table-wrap">
-                        <table className="ln-table">
-                            <thead>
-                                <tr>
-                                    <th>Aspect</th>
-                                    <th>Fixed daily</th>
-                                    <th>BinFlow</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td>Which bins are visited</td>
-                                    <td>Every non-empty bin (fill &ge; 1%)</td>
-                                    <td>Bins at or above the configured threshold (default 60%)</td>
-                                </tr>
-                                <tr>
-                                    <td>Stop ordering</td>
-                                    <td>Nearest bin first, ignoring fill level</td>
-                                    <td>Priority score (overflow and critical bins first) blended with proximity</td>
-                                </tr>
-                                <tr>
-                                    <td>Truck dispatch rule</td>
-                                    <td>One truck up to its shift limit, then next truck if needed</td>
-                                    <td>Exact same rule: one truck up to its shift limit, then next truck if needed</td>
-                                </tr>
-                                <tr>
-                                    <td>Capacity &amp; depot</td>
-                                    <td>Same depot, capacity, and return-to-depot rules</td>
-                                    <td>Same depot, capacity, and return-to-depot rules</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <div className="ln-live">
-                        <div className="eyebrow">30-day in-memory simulation (10 seeds, avg / day)</div>
-                        {loadState === "loading" && (
-                            <p className="ln-note">Running 30-day simulation on the backend…</p>
-                        )}
-                        {loadState === "offline" && (
-                            <p className="ln-note">
-                                Backend offline right now — start the server to load the 30-day comparison.
-                            </p>
-                        )}
-                        {loadState === "ready" && sim30 && sb && s3 && sf && costDelta && fuelDelta && distDelta && (
-                            <>
-                                {sim30.distance_meta && (
-                                    <p className={`dist-badge ${sim30.distance_meta.source}`}>
-                                        <strong>
-                                            {sim30.distance_meta.source === "osrm_road"
-                                                ? "OSRM road distances"
-                                                : sim30.distance_meta.source === "mixed"
-                                                    ? "Mixed road + straight-line fallback"
-                                                    : "Straight-line fallback"}
-                                        </strong>
-                                        {" — "}
-                                        {sim30.distance_meta.note}
-                                    </p>
+                    <div className="eyebrow">Interactive data flow · Click any step</div>
+                    <h2>How data flows through BinFlow</h2>
+                    <div className="ln-flow-row" role="tablist" aria-label="BinFlow data pipeline">
+                        {FLOW_NODES.map((n, idx) => (
+                            <div className="ln-flow-item" key={n.title}>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={activeFlow === idx}
+                                    className={`ln-flow-node${activeFlow === idx ? " active" : ""}`}
+                                    onClick={() => setActiveFlow(idx)}
+                                >
+                                    <Badge variant={idx % 2 === 0 ? "sage" : "ochre"}>{n.tag}</Badge>
+                                    <b>{n.title}</b>
+                                </button>
+                                {idx < FLOW_NODES.length - 1 && (
+                                    <span className="ln-flow-arrow" aria-hidden="true">
+                                        <Icon name="arrowRight" size={18} weight="bold" />
+                                    </span>
                                 )}
-                                <p className="ln-verdict">
-                                    <strong>{sim30.outcome.headline}</strong> {sim30.outcome.detail}
-                                </p>
-                                <div className="ln-metrics">
-                                    <div>
-                                        <small>Total cost / day</small>
-                                        <b className={costDelta.cls === "n" ? "" : `stat-val-${costDelta.cls}`}>
-                                            {costDelta.text}
-                                        </b>
-                                        <span>BF ₹{sf.total_cost} · Daily ₹{sb.total_cost} · 3-day ₹{s3.total_cost}</span>
-                                    </div>
-                                    <div>
-                                        <small>Fuel cost / day</small>
-                                        <b className={fuelDelta.cls === "n" ? "" : `stat-val-${fuelDelta.cls}`}>
-                                            {fuelDelta.text}
-                                        </b>
-                                        <span>BF ₹{sf.fuel_cost} · Daily ₹{sb.fuel_cost} · 3-day ₹{s3.fuel_cost}</span>
-                                    </div>
-                                    <div>
-                                        <small>Distance / day</small>
-                                        <b className={distDelta.cls === "n" ? "" : `stat-val-${distDelta.cls}`}>
-                                            {distDelta.text}
-                                        </b>
-                                        <span>{sf.distance_km.toFixed(1)} · {sb.distance_km.toFixed(1)} · {s3.distance_km.toFixed(1)} km</span>
-                                    </div>
-                                    <div>
-                                        <small>Overflows / day</small>
-                                        <b className={sf.overflows > sb.overflows ? "stat-val-x" : sf.overflows < sb.overflows ? "stat-val-g" : ""}>
-                                            {sf.overflows.toFixed(2)} vs {sb.overflows.toFixed(2)}
-                                        </b>
-                                        <span>Every 3 days: {s3.overflows.toFixed(2)}/day</span>
-                                    </div>
-                                </div>
-                                <p className="ln-note">
-                                    Settings: threshold {sim30.params.threshold}%, fuel ₹{sim30.params.fuel_cost_per_litre}/L ({sim30.params.fuel_litres_per_km} L/km), truck cost ₹{sim30.params.truck_cost_per_day}/truck/day. Negative percentages mean BinFlow used less than daily baseline; positive means more.
-                                </p>
-                            </>
-                        )}
-                    </div>
-                </section>
-
-                <section className="ln-section">
-                    <div className="eyebrow">Tech stack</div>
-                    <h2>Built with standard web tools</h2>
-                    <dl className="ln-stack">
-                        {STACK.map((row) => (
-                            <div key={row.group}>
-                                <dt>{row.group}</dt>
-                                <dd>{row.items}</dd>
                             </div>
                         ))}
-                    </dl>
+                    </div>
+                    <Card className="ln-flow-detail">
+                        <CardContent className="ln-flow-detail-body">
+                            <Badge variant="charcoal">{FLOW_NODES[activeFlow].tag}</Badge>
+                            <p>{FLOW_NODES[activeFlow].detail}</p>
+                            <a className="ui-btn ui-btn-primary ui-btn-sm" href={activeFlow === 3 ? "#/driver" : activeFlow === 4 ? "#/analytics" : "#/overview"}>
+                                Try this step →
+                            </a>
+                        </CardContent>
+                    </Card>
                 </section>
 
-                <aside className="ln-disclaimer">
-                    <div className="eyebrow">Note on data</div>
-                    <p>
-                        Bin coordinates, capacities, and fill levels in this prototype are <strong>simulated</strong> in
-                        PostgreSQL — there are no live IoT sensors attached. Route distances use straight-line
-                        Haversine math for planning and public OSRM road geometry for map display. Fuel and
-                        per-truck daily costs are configurable estimates.
-                    </p>
-                </aside>
+                <p className="ln-footnote">
+                    <strong>Simulated data note:</strong> bin locations, capacities, fill levels, and waste
+                    patterns in this prototype are simulated — not yet tested on real IoT bins.{" "}
+                    <a href="#/results">Read the full evaluation &amp; limitations →</a>
+                </p>
             </main>
 
             <footer className="ln-footer">
-                <span>BinFlow prototype</span>
-                <a href="#/overview">Open BinFlow →</a>
+                <span>BinFlow prototype · Eco-atlas edition</span>
+                <div className="ln-footer-links">
+                    <a href="#/overview">Open map</a>
+                    <a href="#/results">See full results →</a>
+                </div>
             </footer>
         </div>
     );

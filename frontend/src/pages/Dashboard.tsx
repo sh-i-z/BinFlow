@@ -8,9 +8,12 @@ import MapView from "../components/MapView";
 import TruckLayer from "../components/TruckLayer";
 import ZoneLayer from "../components/ZoneLayer";
 import { useMultiTruckSim } from "../hooks/useMultiTruckSim";
+import { useTheme } from "../hooks/useTheme";
 import { getBins, collectBin } from "../services/binService";
 import { getAppConfig } from "../services/configService";
 import { getTrucks } from "../services/fleetService";
+import { getOpsState, type OpsAssignment } from "../services/operationsService";
+import { getBinForecasts } from "../services/optimizationService";
 import {
     getSimulationStatus,
     pauseSimulation,
@@ -21,6 +24,7 @@ import {
 import type { Bin } from "../types/bin";
 import type { AppConfig, SimulationStatus } from "../types/config";
 import type { FleetTruck } from "../types/fleet";
+import type { BinForecast } from "../types/optimization";
 import { DEFAULT_PRIORITY_THRESHOLDS, getPriority } from "../utils/priority";
 
 export default function Dashboard() {
@@ -30,7 +34,10 @@ export default function Dashboard() {
     const [simError, setSimError] = useState(false);
 
     const [bins, setBins] = useState<Bin[]>([]);
+    const [forecasts, setForecasts] = useState<Map<number, BinForecast>>(new Map());
+    const [forecastSource, setForecastSource] = useState<string>("loading");
     const [trucks, setTrucks] = useState<FleetTruck[]>([]);
+    const [opsAssignments, setOpsAssignments] = useState<OpsAssignment[]>([]);
     const [truckIdx, setTruckIdx] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
@@ -40,7 +47,7 @@ export default function Dashboard() {
     const [filter, setFilter] = useState<string | null>(null);
     const [query, setQuery] = useState("");
     const [map, setMap] = useState<LeafletMap | null>(null);
-    const [dusk, setDusk] = useState(false);
+    const { dusk, toggleDusk } = useTheme();
     const [focus, setFocus] = useState(false);
     const [collecting, setCollecting] = useState(false);
     const [collectError, setCollectError] = useState(false);
@@ -55,15 +62,26 @@ export default function Dashboard() {
 
     const refreshData = useCallback(async () => {
         try {
-            const [binData, truckData, statusData] = await Promise.all([
+            const [binData, truckData, statusData, opsData] = await Promise.all([
                 getBins(),
                 getTrucks(),
                 getSimulationStatus(),
+                getOpsState().catch(() => null),
             ]);
             setBins(binData);
             setTrucks(truckData);
             setSimStatus(statusData);
+            if (opsData) setOpsAssignments(opsData.assignments);
             setError(false);
+
+            void getBinForecasts()
+                .then((fc) => {
+                    setForecastSource(fc.source === "fastapi" ? fc.model : "fallback");
+                    setForecasts(new Map(fc.forecasts.map((x) => [x.bin_id, x])));
+                })
+                .catch(() => {
+                    setForecastSource("offline");
+                });
         } catch (e) {
             console.error("Error loading dashboard data:", e);
             setError(true);
@@ -77,17 +95,19 @@ export default function Dashboard() {
 
         async function init() {
             try {
-                const [cfg, binData, truckData, statusData] = await Promise.all([
+                const [cfg, binData, truckData, statusData, opsData] = await Promise.all([
                     getAppConfig(),
                     getBins(),
                     getTrucks(),
                     getSimulationStatus(),
+                    getOpsState().catch(() => null),
                 ]);
                 if (cancelled) return;
                 setConfig(cfg);
                 setBins(binData);
                 setTrucks(truckData);
                 setSimStatus(statusData);
+                if (opsData) setOpsAssignments(opsData.assignments);
                 setError(false);
             } catch (e) {
                 if (cancelled) return;
@@ -110,10 +130,6 @@ export default function Dashboard() {
         }, refreshMs);
         return () => clearInterval(id);
     }, [refreshData, refreshMs]);
-
-    useEffect(() => {
-        document.body.style.background = dusk ? "#14170f" : "";
-    }, [dusk]);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -144,6 +160,9 @@ export default function Dashboard() {
 
     const safeTruckIdx = trucks.length > 0 ? truckIdx % trucks.length : 0;
     const activeTruck = trucks[safeTruckIdx] ?? null;
+    const activeAssignment = activeTruck
+        ? opsAssignments.find((a) => Number(a.truck_id) === Number(activeTruck.id)) ?? null
+        : null;
     const sim = activeTruck ? multiSim.getView(activeTruck.id) : null;
 
     // Auto dispatch (off by default): when enabled and bins cross the threshold,
@@ -166,8 +185,8 @@ export default function Dashboard() {
         autoDispatchBusyRef.current = true;
         void (async () => {
             try {
+                // Generate route only — collection starts only on explicit Start / Play.
                 await multiSim.generate(nextTruck.id);
-                multiSim.play(nextTruck.id);
             } finally {
                 autoDispatchBusyRef.current = false;
             }
@@ -201,7 +220,58 @@ export default function Dashboard() {
         [bins, thresholds.highMax]
     );
 
+    const cityBrief = useMemo(() => {
+        const total = bins.length;
+        const avgFill = total
+            ? Math.round(bins.reduce((s, b) => s + b.fill_level, 0) / total)
+            : 0;
+        const totalWaste = Math.round(bins.reduce((s, b) => s + b.estimated_waste_kg, 0));
+        const totalCap = Math.round(bins.reduce((s, b) => s + b.max_waste_capacity_kg, 0));
+
+        const counts = { Low: 0, Medium: 0, High: 0, Critical: 0 };
+        for (const b of bins) {
+            counts[getPriority(b.fill_level, thresholds)] += 1;
+        }
+
+        let hottestCell: string | null = null;
+        let hottestAvg = -1;
+        let hottestCount = 0;
+        for (const [cell, list] of zones.entries()) {
+            const avg = list.reduce((s, b) => s + b.fill_level, 0) / Math.max(1, list.length);
+            if (avg > hottestAvg) {
+                hottestAvg = avg;
+                hottestCell = cell;
+                hottestCount = list.length;
+            }
+        }
+
+        const topRisk = [...bins]
+            .map((b) => ({ bin: b, fc: forecasts.get(b.id) }))
+            .sort((a, b) => {
+                const pa = a.fc?.overflow_probability ?? a.bin.fill_level / 100;
+                const pb = b.fc?.overflow_probability ?? b.bin.fill_level / 100;
+                return pb - pa || b.bin.fill_level - a.bin.fill_level;
+            })
+            .slice(0, 4);
+
+        return {
+            total,
+            avgFill,
+            totalWaste,
+            totalCap,
+            counts,
+            hottestCell,
+            hottestAvg: Math.max(0, Math.round(hottestAvg)),
+            hottestCount,
+            topRisk,
+            activeTrucks: trucks.filter((t) => t.status === "active").length,
+            availTrucks: trucks.filter((t) => t.status === "available").length,
+            maintTrucks: trucks.filter((t) => t.status === "maintenance").length,
+        };
+    }, [bins, thresholds, zones, forecasts, trucks]);
+
     const selected = bins.find((b) => b.id === selectedId) ?? null;
+    const selectedForecast = selected ? forecasts.get(selected.id) ?? null : null;
     const priority = selected ? getPriority(selected.fill_level, thresholds) : "";
 
     const zoneBins = selectedCell ? zones.get(selectedCell) ?? [] : [];
@@ -421,7 +491,9 @@ export default function Dashboard() {
                                     <span className="sim-cap">
                                         {sim?.route
                                             ? `${sim.route.loadKg.toFixed(0)} / ${activeTruck.capacity_kg} kg`
-                                            : `${activeTruck.load_kg.toFixed(0)} / ${activeTruck.capacity_kg} kg`}
+                                            : activeAssignment
+                                                ? `${Math.round(Number(activeAssignment.load_kg))} / ${Math.round(Number(activeAssignment.capacity_kg))} kg`
+                                                : `${activeTruck.load_kg.toFixed(0)} / ${activeTruck.capacity_kg} kg`}
                                     </span>
                                 </div>
 
@@ -436,16 +508,18 @@ export default function Dashboard() {
                                             <>
                                                 <p className="sim-text">
                                                     {sim?.status === "error"
-                                                        ? "Could not plan a route. Is the backend running?"
-                                                        : sim?.status === "empty"
+                                                        ? "Could not load route. Is the backend running?"
+                                                        : sim?.status === "empty" && !activeAssignment
                                                             ? "No bins assigned to this truck right now."
-                                                            : `${activeTruck.assigned_bins.length} bins queued from live plan.`}
+                                                            : activeAssignment
+                                                                ? `${activeAssignment.stops_json.filter((s) => s.status === "planned").length || activeAssignment.stops_json.length} stops (${activeAssignment.status.replace("_", " ")}) in saved plan.`
+                                                                : `${activeTruck.assigned_bins.length} bins queued from live plan.`}
                                                 </p>
                                                 <button
                                                     className="sim-btn wide"
                                                     onClick={() => void multiSim.generate(activeTruck.id)}
                                                 >
-                                                    Generate route
+                                                    {activeAssignment ? "Show saved route" : "Generate route"}
                                                 </button>
                                             </>
                                         )}
@@ -456,24 +530,26 @@ export default function Dashboard() {
 
                                         {simActive && sim && (
                                             <>
-                                                <h4>
-                                                    {sim.status === "done"
-                                                        ? "Route complete"
-                                                        : `Stop ${Math.min(sim.visited + 1, totalStops)} of ${totalStops}`}
-                                                </h4>
-                                                <p className="sim-text">
-                                                    {sim.status === "done"
-                                                        ? `${totalStops} stops · returned to depot`
-                                                        : nextStop
-                                                            ? `Next: ${nextStop.name} · ${nextStop.fill_level}%`
-                                                            : "Returning to depot"}
-                                                </p>
+                                                <div className="sim-stop-row">
+                                                    <strong>
+                                                        {sim.status === "done"
+                                                            ? "Complete"
+                                                            : `Stop ${Math.min(sim.visited + 1, totalStops)}/${totalStops}`}
+                                                    </strong>
+                                                    <span>
+                                                        {sim.status === "done"
+                                                            ? `${totalStops} stops`
+                                                            : nextStop
+                                                                ? `${nextStop.name} · ${nextStop.fill_level}%`
+                                                                : "To depot"}
+                                                    </span>
+                                                </div>
 
                                                 <div className="sim-bar">
                                                     <u style={{ width: `${pct}%` }} />
                                                 </div>
                                                 <p className="sim-meta">
-                                                    {leftKm.toFixed(1)} km left · {sim.route?.totalDistance.toFixed(1)} km round-trip
+                                                    {leftKm.toFixed(1)} km left · {sim.route?.totalDistance.toFixed(1)} km total
                                                 </p>
 
                                                 <div className="sim-controls">
@@ -498,7 +574,8 @@ export default function Dashboard() {
                                                     {sim.status !== "done" && (
                                                         <button
                                                             className="sim-btn"
-                                                            aria-label="Change truck speed"
+                                                            aria-label="Change truck movement speed"
+                                                            title="1x = truck collection movement speed along its route"
                                                             onClick={cycleTruckSpeed}
                                                         >
                                                             {sim.speed}x
@@ -541,7 +618,7 @@ export default function Dashboard() {
 
                         <div className="sim-divider" />
                         <div className="sim-top-row">
-                            <span className="eyebrow">City sim</span>
+                            <span className="eyebrow">City fill sim</span>
                             <span className="sim-meta-inline">
                                 {simStatus
                                     ? `${simStatus.running ? "Live" : "Paused"} · #${simStatus.tickCount}`
@@ -552,7 +629,7 @@ export default function Dashboard() {
                             <button
                                 className="sim-btn"
                                 disabled={!simStatus || simBusy}
-                                aria-label={simStatus?.running ? "Pause simulation" : "Resume simulation"}
+                                aria-label={simStatus?.running ? "Pause city fill simulation" : "Resume city fill simulation"}
                                 onClick={() => void handleSimToggle()}
                             >
                                 <Icon name={simStatus?.running ? "pause" : "play"} size={14} />
@@ -560,7 +637,8 @@ export default function Dashboard() {
                             <button
                                 className="sim-btn"
                                 disabled={!simStatus || simBusy}
-                                aria-label="Change simulation speed"
+                                aria-label="Change city fill speed"
+                                title="1x = how fast city bins fill up (not truck speed)"
                                 onClick={() => void handleSimSpeed()}
                             >
                                 {simStatus ? `${simStatus.speed}x` : "1x"}
@@ -569,6 +647,7 @@ export default function Dashboard() {
                                 className="sim-btn wide"
                                 disabled={simBusy}
                                 aria-label="Reset bin fill levels"
+                                title="Resets bin fills to 5–55% and clears pending readings. Keeps collection records."
                                 onClick={() => void handleSimReset()}
                             >
                                 <Icon name="reset" size={13} />
@@ -618,7 +697,7 @@ export default function Dashboard() {
                             className={dusk ? "on" : ""}
                             aria-pressed={dusk}
                             aria-label={dusk ? "Switch to daylight" : "Switch to dusk lighting"}
-                            onClick={() => setDusk((d) => !d)}
+                            onClick={toggleDusk}
                         >
                             <Icon name="sun" size={17} />
                         </button>
@@ -749,8 +828,10 @@ export default function Dashboard() {
                             <dl className="traits" style={i(6)}>
                                 <div><Icon name="ruler" size={18} /><dt>Fill level</dt><dd>{selected.fill_level}%</dd></div>
                                 <div><Icon name="time" size={18} /><dt>Est. waste</dt><dd>{selected.estimated_waste_kg} / {selected.max_waste_capacity_kg} kg</dd></div>
-                                <div><Icon name="range" size={18} /><dt>Latitude</dt><dd>{Number(selected.latitude).toFixed(4)}</dd></div>
-                                <div><Icon name="range" size={18} /><dt>Longitude</dt><dd>{Number(selected.longitude).toFixed(4)}</dd></div>
+                                <div><Icon name="flame" size={18} /><dt>Predicted 24h</dt><dd>{selectedForecast ? `${selectedForecast.predicted_fill_24h}%` : "—"}</dd></div>
+                                <div><Icon name="claw" size={18} /><dt>Overflow chance</dt><dd>{selectedForecast ? `${Math.round(selectedForecast.overflow_probability * 100)}%` : "—"}</dd></div>
+                                <div><Icon name="range" size={18} /><dt>Location</dt><dd>{selectedForecast ? selectedForecast.location_type : "—"}</dd></div>
+                                <div><Icon name="hex" size={18} /><dt>Forecast src</dt><dd>{forecastSource}</dd></div>
                             </dl>
 
                             <div className="action-wrap" style={i(7)}>
@@ -824,12 +905,96 @@ export default function Dashboard() {
                             </div>
                         </article>
                     ) : (
-                        <article className="detail empty">
-                            <div className="eyebrow">Nothing selected</div>
-                            <h1>Pick a bin<em>or a zone on the map</em></h1>
-                            <p className="lede">
-                                Click a marker for bin details, or a hexagon for a zone summary and recommended action.
-                            </p>
+                        <article className="detail brief" aria-live="polite">
+                            <div className="eyebrow">City briefing · Live</div>
+                            <h1>
+                                {loading ? "…" : `${cityBrief.avgFill}%`}
+                                <em>average fill across {cityBrief.total} bins</em>
+                            </h1>
+
+                            <div className="brief-stack" role="img" aria-label="Bin urgency distribution">
+                                <span
+                                    className="seg-c"
+                                    style={{ width: `${(cityBrief.counts.Critical / Math.max(1, cityBrief.total)) * 100}%` }}
+                                />
+                                <span
+                                    className="seg-h"
+                                    style={{ width: `${(cityBrief.counts.High / Math.max(1, cityBrief.total)) * 100}%` }}
+                                />
+                                <span
+                                    className="seg-m"
+                                    style={{ width: `${(cityBrief.counts.Medium / Math.max(1, cityBrief.total)) * 100}%` }}
+                                />
+                                <span
+                                    className="seg-l"
+                                    style={{ width: `${(cityBrief.counts.Low / Math.max(1, cityBrief.total)) * 100}%` }}
+                                />
+                            </div>
+                            <div className="brief-counts">
+                                <span><i className="dot-c" />{cityBrief.counts.Critical} crit</span>
+                                <span><i className="dot-h" />{cityBrief.counts.High} high</span>
+                                <span><i className="dot-m" />{cityBrief.counts.Medium} med</span>
+                                <span><i className="dot-l" />{cityBrief.counts.Low} low</span>
+                            </div>
+
+                            <h2>Highest overflow risk</h2>
+                            {cityBrief.topRisk.length === 0 ? (
+                                <p className="sim-text">No bins loaded yet.</p>
+                            ) : (
+                                <ul className="zone-list">
+                                    {cityBrief.topRisk.map(({ bin, fc }) => (
+                                        <li key={bin.id}>
+                                            <button onClick={() => pick(bin)}>
+                                                <span>
+                                                    {bin.name}
+                                                    {fc ? <small className="brief-loc">{fc.location_type}</small> : null}
+                                                </span>
+                                                <span className="brief-risk">
+                                                    {fc
+                                                        ? `${Math.round(fc.overflow_probability * 100)}% risk`
+                                                        : `${bin.fill_level}%`}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+
+                            <h2>City snapshot</h2>
+                            <dl className="traits">
+                                <div>
+                                    <Icon name="ruler" size={17} />
+                                    <dt>Est. waste</dt>
+                                    <dd>{cityBrief.totalWaste} / {cityBrief.totalCap} kg</dd>
+                                </div>
+                                <div>
+                                    <Icon name="truck" size={17} />
+                                    <dt>Fleet</dt>
+                                    <dd>
+                                        {cityBrief.activeTrucks} active · {cityBrief.availTrucks} free
+                                    </dd>
+                                </div>
+                                <div>
+                                    <Icon name="hex" size={17} />
+                                    <dt>Zones</dt>
+                                    <dd>{zones.size} active (H3 r{h3Res})</dd>
+                                </div>
+                            </dl>
+
+                            {cityBrief.hottestCell && (
+                                <div className="action-wrap">
+                                    <button
+                                        className="brief-hot-btn"
+                                        onClick={() => pickZone(cityBrief.hottestCell!)}
+                                    >
+                                        <span>
+                                            <small>Hottest zone</small>
+                                            <b>{cityBrief.hottestAvg}% avg · {cityBrief.hottestCount} bins</b>
+                                        </span>
+                                        <Icon name="chev" size={16} />
+                                    </button>
+                                </div>
+                            )}
                         </article>
                     )}
                 </div>

@@ -21,3 +21,16 @@ coverage/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Raw dataset
+Deliver_data/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Generated large datasets
+ml/data/real_cleaned_readings.csv
+ml/data/real_features.csv
+ml/data/real_collections.csv
+ml/data/real_containers_meta.csv

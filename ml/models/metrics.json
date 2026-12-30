@@ -1,22 +1,186 @@
 {
   "data_source": "simulated",
-  "split_day": 126,
-  "train_rows": 4960,
-  "test_later_rows": 2160,
-  "test_unseen_seeds_rows": 6960,
+  "has_lightgbm": true,
+  "train_rows": 7120,
+  "val_rows": 8600,
+  "test_rows": 17200,
   "unseen_seeds": [
-    202,
+    301,
+    302,
     303,
-    404
+    304,
+    305,
+    306,
+    307,
+    308,
+    309,
+    310
   ],
-  "mae_later_dates": {
-    "average_rate": 4.826,
-    "linear_regression": 4.551,
-    "random_forest": 3.421
+  "cv_mae_time_series_5fold": {
+    "average_rate": {
+      "mean": 4.886,
+      "std": 0.105,
+      "folds": [
+        4.862,
+        5.032,
+        4.711,
+        4.885,
+        4.939
+      ]
+    },
+    "linear_regression": {
+      "mean": 4.522,
+      "std": 0.104,
+      "folds": [
+        4.635,
+        4.519,
+        4.34,
+        4.503,
+        4.61
+      ]
+    },
+    "random_forest": {
+      "mean": 3.465,
+      "std": 0.118,
+      "folds": [
+        3.693,
+        3.363,
+        3.389,
+        3.451,
+        3.428
+      ]
+    },
+    "lightgbm": {
+      "mean": 3.491,
+      "std": 0.123,
+      "folds": [
+        3.724,
+        3.395,
+        3.384,
+        3.47,
+        3.48
+      ]
+    }
   },
-  "mae_unseen_seeds": {
-    "average_rate": 5.031,
-    "linear_regression": 4.648,
-    "random_forest": 3.558
-  }
+  "test_mae_10_unseen_seeds": {
+    "average_rate": {
+      "mean": 5.05,
+      "std": 0.148,
+      "min": 4.794,
+      "max": 5.234
+    },
+    "linear_regression": {
+      "mean": 4.654,
+      "std": 0.132,
+      "min": 4.46,
+      "max": 4.872
+    },
+    "random_forest": {
+      "mean": 3.586,
+      "std": 0.11,
+      "min": 3.455,
+      "max": 3.798
+    },
+    "lightgbm": {
+      "mean": 3.625,
+      "std": 0.12,
+      "min": 3.49,
+      "max": 3.827
+    }
+  },
+  "validation_mae_by_model": {
+    "linear_regression": 4.687,
+    "random_forest": 3.611,
+    "lightgbm": 3.672
+  },
+  "best_model": "random_forest",
+  "residual_std": 4.8362,
+  "prob_threshold_selection": {
+    "selected_threshold": 0.15,
+    "validation_recall": 0.874,
+    "validation_fp_rate": 0.022,
+    "grid_checked": [
+      {
+        "threshold": 0.15,
+        "recall": 0.874,
+        "false_positive_rate": 0.022
+      },
+      {
+        "threshold": 0.2,
+        "recall": 0.844,
+        "false_positive_rate": 0.017
+      },
+      {
+        "threshold": 0.25,
+        "recall": 0.795,
+        "false_positive_rate": 0.014
+      },
+      {
+        "threshold": 0.3,
+        "recall": 0.772,
+        "false_positive_rate": 0.012
+      },
+      {
+        "threshold": 0.35,
+        "recall": 0.745,
+        "false_positive_rate": 0.01
+      },
+      {
+        "threshold": 0.4,
+        "recall": 0.715,
+        "false_positive_rate": 0.008
+      },
+      {
+        "threshold": 0.5,
+        "recall": 0.652,
+        "false_positive_rate": 0.006
+      },
+      {
+        "threshold": 0.6,
+        "recall": 0.613,
+        "false_positive_rate": 0.004
+      }
+    ]
+  },
+  "calibration_on_10_unseen_seeds": {
+    "brier_score": 0.0117,
+    "reliability_bins": [
+      {
+        "range": "0.0-0.2",
+        "count": 16447,
+        "mean_predicted": 0.003,
+        "actual_rate": 0.005
+      },
+      {
+        "range": "0.2-0.4",
+        "count": 187,
+        "mean_predicted": 0.287,
+        "actual_rate": 0.337
+      },
+      {
+        "range": "0.4-0.6",
+        "count": 124,
+        "mean_predicted": 0.491,
+        "actual_rate": 0.5
+      },
+      {
+        "range": "0.6-0.8",
+        "count": 141,
+        "mean_predicted": 0.693,
+        "actual_rate": 0.56
+      },
+      {
+        "range": "0.8-1.0",
+        "count": 301,
+        "mean_predicted": 0.945,
+        "actual_rate": 0.924
+      }
+    ]
+  },
+  "promotion": {
+    "promoted": false,
+    "previous_val_mae": 3.611,
+    "candidate_val_mae": 3.611
+  },
+  "last_trained_at": "2026-12-29T15:12:19.315680+00:00"
 }

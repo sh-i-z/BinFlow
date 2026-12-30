@@ -3,9 +3,10 @@ import { pool } from "../config/db";
 
 // Retention window: keep the last 30 simulated days of readings
 export const RETENTION_SIM_DAYS = 30;
-// Each live simulation tick represents 0.1 simulated days (2.4 hours),
-// so 10 ticks = 1 simulated day, 300 ticks = 30 simulated days.
-export const SIM_DAYS_PER_TICK = 0.1;
+// 60 live simulation ticks = 1 simulated day (each tick = 24 simulated minutes),
+// so bins accumulate ~9-35% per simulated day (1,800 ticks = 30 simulated days).
+export const TICKS_PER_SIM_DAY = 60;
+export const SIM_DAYS_PER_TICK = 1 / TICKS_PER_SIM_DAY;
 
 export interface BinReadingInput {
     binId: number;
