@@ -1,4 +1,5 @@
 import { API_URL } from "../config/api";
+import { getAdminActionHeaders } from "./adminAction";
 import type {
     Bin,
     BinPredictionsResponse,
@@ -99,6 +100,7 @@ export const collectBin = async (id: number): Promise<Bin> => {
 export const deleteBin = async (id: number): Promise<void> => {
     const response = await fetch(`${API_URL}/bins/${id}`, {
         method: "DELETE",
+        headers: getAdminActionHeaders(),
     });
     if (!response.ok) {
         const json = await response.json().catch(() => ({}));
@@ -115,7 +117,7 @@ export const importBinsCsv = async (rows: Record<string, string>[]): Promise<{
 }> => {
     const response = await fetch(`${API_URL}/bins/import`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAdminActionHeaders() },
         body: JSON.stringify({ rows }),
     });
     const json = await response.json().catch(() => ({}));
