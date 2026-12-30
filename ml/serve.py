@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel
 
 from ortools_router import solve_ortools_cvrp
@@ -181,7 +181,11 @@ def predict(req: PredictRequest):
 
 
 @app.post("/retrain")
-def retrain():
+def retrain(x_admin_token: str | None = Header(default=None, alias="X-Admin-Token")):
+    import hmac
+    expected = __import__("os").environ.get("ADMIN_ACTION_TOKEN", "")
+    if not expected or not x_admin_token or not hmac.compare_digest(expected, x_admin_token):
+        raise HTTPException(status_code=403, detail="Valid admin action key required.")
     report = train_and_evaluate(promote_only_if_better=True)
     if report.get("promotion", {}).get("promoted"):
         load_artifacts()
