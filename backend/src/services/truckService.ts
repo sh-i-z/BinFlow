@@ -2,6 +2,8 @@
 import { pool } from "../config/db";
 import type { Truck } from "../models/Truck";
 
+export const MAX_FLEET_SIZE = 10;
+
 const normalizeTruck = (row: any): Truck => ({
     ...row,
     id: Number(row.id),
