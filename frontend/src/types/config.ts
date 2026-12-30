@@ -18,6 +18,8 @@ export interface RoutingConfig {
     minCollectFill: number;
     criticalFill: number;
     overflowFill: number;
+    overflowProbThreshold?: number;
+    retrainMaeThreshold?: number;
     averageSpeedKmh: number;
     serviceMinutesPerStop: number;
     fuelLitresPerKm: number;
