@@ -119,6 +119,20 @@ export const ensureAdditiveSchema = async (): Promise<void> => {
         `);
 
         await client.query(`
+            ALTER TABLE bins
+            ADD COLUMN IF NOT EXISTS waste_type VARCHAR(20) NOT NULL DEFAULT 'general'
+            CHECK (waste_type IN ('general', 'organic', 'recyclable', 'hazardous'))
+        `);
+
+        await client.query(`
+            ALTER TABLE bins
+            ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'inactive'))
+        `);
+
+        await client.query(`ALTER TABLE bins ADD COLUMN IF NOT EXISTS last_collected_at TIMESTAMPTZ`);
+
+        await client.query(`
             CREATE TABLE IF NOT EXISTS ml_predictions (
                 id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 bin_id BIGINT NOT NULL REFERENCES bins(id) ON DELETE CASCADE,
