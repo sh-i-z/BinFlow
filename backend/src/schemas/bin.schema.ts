@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const WASTE_TYPES = ["general", "organic", "recyclable", "hazardous"] as const;
+export const BIN_STATUSES = ["active", "inactive"] as const;
+export const LOCATION_TYPES = ["residential", "market", "office", "park"] as const;
+
 // Create a new bin
 export const binSchema = z.object({
     name: z.string()
@@ -26,7 +30,11 @@ export const binSchema = z.object({
     fill_rate_per_tick: z.number()
         .min(0)
         .max(25)
-        .optional()
+        .optional(),
+
+    location_type: z.enum(LOCATION_TYPES).optional(),
+    waste_type: z.enum(WASTE_TYPES).optional(),
+    status: z.enum(BIN_STATUSES).optional(),
 });
 
 // Update bin details
@@ -59,7 +67,11 @@ export const updateBinSchema = z.object({
     fill_rate_per_tick: z.number()
         .min(0)
         .max(25)
-        .optional()
+        .optional(),
+
+    location_type: z.enum(LOCATION_TYPES).optional(),
+    waste_type: z.enum(WASTE_TYPES).optional(),
+    status: z.enum(BIN_STATUSES).optional(),
 }).refine(
     (data) => Object.keys(data).length > 0,
     "At least one field must be provided"
