@@ -8,7 +8,13 @@ import {
     triggerFastApiRetrain,
     type MlFeatureRow
 } from "./mlServiceClient";
-import { assignLocationType, getIsWeekend, type LocationType } from "../simulator/fillModel";
+import {
+    computeEffectiveTickRate,
+    getIsWeekend,
+    normalizeLocationType,
+    type LocationType
+} from "../simulator/fillModel";
+import { TICKS_PER_SIM_DAY } from "./readingsService";
 
 let lastAutoRetrainAt = 0;
 const AUTO_RETRAIN_COOLDOWN_MS = 5 * 60 * 1000;
@@ -68,7 +74,14 @@ export const storePredictionBatch = async (
  * Uses FastAPI if online, otherwise falls back cleanly to average-rate heuristic.
  */
 export const logPredictionsFromTick = async (
-    bins: { id: number; fill_level: number; fill_rate_per_tick: number; location_type: string }[],
+    bins: {
+        id: number;
+        fill_level: number;
+        fill_rate_per_tick: number;
+        location_type: string;
+        waste_type?: string | null;
+        max_waste_capacity_kg?: number | null;
+    }[],
     simDay: number,
     tickNumber: number
 ): Promise<number> => {
@@ -78,10 +91,15 @@ export const logPredictionsFromTick = async (
     const isWeekend = getIsWeekend(weekday);
 
     const rows: MlFeatureRow[] = bins.map((b) => {
-        const dailyBase = Math.max(1, Number(b.fill_rate_per_tick ?? 2) * 10);
-        const loc = (["market", "office", "residential", "park"].includes(b.location_type)
-            ? b.location_type
-            : assignLocationType(b.id)) as LocationType;
+        const loc = normalizeLocationType(b.location_type, b.id);
+        const effTickRate = computeEffectiveTickRate(Number(b.fill_rate_per_tick ?? 0.3), {
+            binId: b.id,
+            locationType: loc,
+            isWeekend,
+            wasteType: b.waste_type,
+            capacityKg: b.max_waste_capacity_kg
+        });
+        const dailyBase = Math.max(1, Number((effTickRate * TICKS_PER_SIM_DAY).toFixed(2)));
         return {
             weekday,
             is_weekend: isWeekend,
