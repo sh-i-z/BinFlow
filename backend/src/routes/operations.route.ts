@@ -6,7 +6,13 @@ import { buildRoadDistanceProvider } from "../services/roadDistanceService";
 import { planFleet, type PlannerBin } from "../services/fleetPlanner";
 import { markPendingPredictionsCollected } from "../services/monitoringService";
 import { predictBatchFastApi, type MlFeatureRow } from "../services/mlServiceClient";
-import { assignLocationType, getIsWeekend, type LocationType } from "../simulator/fillModel";
+import {
+    computeEffectiveTickRate,
+    getIsWeekend,
+    normalizeLocationType
+} from "../simulator/fillModel";
+import { resetBinFillCarry } from "../simulator/simulationEngine";
+import { TICKS_PER_SIM_DAY } from "../services/readingsService";
 
 const router = Router();
 
@@ -28,7 +34,8 @@ router.post("/dispatch-plan", async (_req: Request, res: Response) => {
         const [binsRes, trucks, config] = await Promise.all([
             pool.query(`
                 SELECT id, name, latitude, longitude, fill_level,
-                       max_waste_capacity_kg, estimated_waste_kg, fill_rate_per_tick, location_type
+                       max_waste_capacity_kg, estimated_waste_kg, fill_rate_per_tick,
+                       location_type, waste_type
                 FROM bins
                 ORDER BY id ASC
             `),
@@ -41,10 +48,16 @@ router.post("/dispatch-plan", async (_req: Request, res: Response) => {
         const isWeekend = getIsWeekend(weekday);
 
         const featureRows: MlFeatureRow[] = binsRes.rows.map((r) => {
-            const dailyBase = Math.max(1, Number(r.fill_rate_per_tick ?? 2) * 10);
-            const loc = (["market", "office", "residential", "park"].includes(r.location_type)
-                ? r.location_type
-                : assignLocationType(Number(r.id))) as LocationType;
+            const binId = Number(r.id);
+            const loc = normalizeLocationType(r.location_type, binId);
+            const effRate = computeEffectiveTickRate(Number(r.fill_rate_per_tick ?? 0.3), {
+                binId,
+                locationType: loc,
+                isWeekend,
+                wasteType: r.waste_type,
+                capacityKg: Number(r.max_waste_capacity_kg ?? 100)
+            });
+            const dailyBase = Math.max(1, Number((effRate * TICKS_PER_SIM_DAY).toFixed(2)));
             return {
                 weekday,
                 is_weekend: isWeekend,
@@ -160,7 +173,7 @@ router.post("/dispatch-plan", async (_req: Request, res: Response) => {
                         plan_id, truck_id, truck_code, capacity_kg, load_kg,
                         utilization_pct, distance_km, duration_min, status, stops_json, is_simulated
                     )
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'dispatched',$9::jsonb,TRUE)`,
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'planned',$9::jsonb,TRUE)`,
                     [
                         planId,
                         tp.id,
@@ -189,9 +202,9 @@ router.post("/dispatch-plan", async (_req: Request, res: Response) => {
 
             await client.query(
                 `INSERT INTO operational_events (event_type, severity, message, payload_json)
-                 VALUES ('dispatch_plan_created', 'info', $1, $2::jsonb)`,
+                 VALUES ('route_generated', 'info', $1, $2::jsonb)`,
                 [
-                    `Dispatched ${dispatchedTrucks}/${availableTrucks} available trucks for ${plan.metrics.bins_collected} bins (${standbyTrucks} standby).`,
+                    `Generated planned routes for ${dispatchedTrucks}/${availableTrucks} available trucks (${plan.metrics.bins_collected} bins, ${standbyTrucks} standby). Dispatch and start collection explicitly.`,
                     JSON.stringify({ planId, distanceSource: road.meta.source }),
                 ]
             );
@@ -237,8 +250,13 @@ router.get("/state", async (_req: Request, res: Response) => {
         const [planRes, assignRes, eventsRes, collSummaryRes] = await Promise.all([
             pool.query(`SELECT * FROM dispatch_plans WHERE status = 'active' ORDER BY id DESC LIMIT 1`),
             pool.query(`
-                SELECT ra.* FROM route_assignments ra
+                SELECT ra.*,
+                       t.depot_latitude,
+                       t.depot_longitude,
+                       t.status AS truck_status
+                FROM route_assignments ra
                 JOIN dispatch_plans dp ON dp.id = ra.plan_id
+                LEFT JOIN trucks t ON t.id = ra.truck_id
                 WHERE dp.status = 'active'
                 ORDER BY ra.truck_id ASC
             `),
@@ -268,6 +286,84 @@ router.get("/state", async (_req: Request, res: Response) => {
 });
 
 /**
+ * Explicit route stage transition for a truck inside the active dispatch plan.
+ * Keeps route generation ('planned'), dispatch ('dispatched'), collection ('in_progress'),
+ * pause ('paused'), and completion ('completed') clearly separated.
+ */
+router.post("/driver/assignment-status", async (req: Request, res: Response) => {
+    const truckId = Number(req.body?.truckId);
+    const status = req.body?.status as "planned" | "dispatched" | "in_progress" | "paused" | "completed";
+    const allowed = ["planned", "dispatched", "in_progress", "paused", "completed"];
+
+    if (!Number.isInteger(truckId) || !allowed.includes(status)) {
+        return res.status(400).json({ message: "Invalid truckId or assignment status" });
+    }
+
+    try {
+        const currentRes = await pool.query<{
+            id: string;
+            truck_code: string;
+            status: string;
+            truck_status: string | null;
+        }>(
+            `SELECT ra.id, ra.truck_code, ra.status, t.status AS truck_status
+             FROM route_assignments ra
+             JOIN dispatch_plans dp ON dp.id = ra.plan_id
+             LEFT JOIN trucks t ON t.id = ra.truck_id
+             WHERE dp.status = 'active' AND ra.truck_id = $1
+             ORDER BY ra.id DESC LIMIT 1`,
+            [truckId]
+        );
+
+        const row = currentRes.rows[0];
+        if (!row) {
+            return res.status(404).json({ message: "No active route assignment found for this truck" });
+        }
+
+        if ((status === "dispatched" || status === "in_progress") && row.truck_status === "maintenance") {
+            return res.status(409).json({ message: `${row.truck_code} is in maintenance. Generate a new plan to reassign remaining stops.` });
+        }
+
+        await pool.query(
+            `UPDATE route_assignments
+             SET status = $1, updated_at = CURRENT_TIMESTAMP
+             WHERE id = $2`,
+            [status, row.id]
+        );
+
+        if (status === "dispatched" || status === "in_progress") {
+            await pool.query(
+                `UPDATE trucks SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND status <> 'maintenance'`,
+                [truckId]
+            );
+        }
+
+        const eventLabel: Record<string, string> = {
+            planned: `Reset ${row.truck_code} route status to planned.`,
+            dispatched: `Dispatched ${row.truck_code} with assigned route (awaiting Start Collection).`,
+            in_progress: `Collection started/resumed for ${row.truck_code}.`,
+            paused: `Collection paused for ${row.truck_code}. Completed stops are preserved.`,
+            completed: `Route completed for ${row.truck_code}.`,
+        };
+
+        await pool.query(
+            `INSERT INTO operational_events (event_type, truck_id, severity, message)
+             VALUES ($1, $2, 'info', $3)`,
+            [`route_${status}`, truckId, eventLabel[status] ?? `${row.truck_code} status -> ${status}`]
+        );
+
+        return res.status(200).json({
+            message: eventLabel[status],
+            truckId,
+            status,
+        });
+    } catch (error) {
+        console.error("Assignment status update failed:", error);
+        return res.status(500).json({ message: "Failed to update route assignment status" });
+    }
+});
+
+/**
  * Driver action: mark a bin collected, inaccessible, or skipped.
  */
 router.post("/driver/stop-action", async (req: Request, res: Response) => {
@@ -284,7 +380,8 @@ router.post("/driver/stop-action", async (req: Request, res: Response) => {
         if (action === "collected") {
             const binRes = await pool.query(`SELECT estimated_waste_kg FROM bins WHERE id = $1`, [binId]);
             const collectedKg = Number(binRes.rows[0]?.estimated_waste_kg ?? 0);
-            await pool.query(`UPDATE bins SET fill_level = 0 WHERE id = $1`, [binId]);
+            await pool.query(`UPDATE bins SET fill_level = 0, last_collected_at = CURRENT_TIMESTAMP WHERE id = $1`, [binId]);
+            resetBinFillCarry(binId);
             await markPendingPredictionsCollected(binId);
             await pool.query(
                 `UPDATE collection_records
