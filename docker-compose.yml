@@ -13,7 +13,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres -d binflow" ]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d binflow"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -37,6 +37,7 @@ services:
       DB_USER: postgres
       DB_PASSWORD: binflow_docker_password
       DB_NAME: binflow
+      ML_SERVICE_URL: http://ml:8011
       PORT: 3000
     depends_on:
       db:
