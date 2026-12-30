@@ -2,12 +2,14 @@ import Icon from "./Icon";
 
 const PAGES = [
     { href: "#/overview", id: "overview", icon: "home", label: "Overview" },
+    { href: "#/bins", id: "bins", icon: "bins", label: "Bins" },
     { href: "#/fleet", id: "fleet", icon: "truck", label: "Fleet" },
-    { href: "#/routes", id: "routes", icon: "hex", label: "Routes" },
-    { href: "#/driver", id: "driver", icon: "play", label: "Driver" },
-    { href: "#/analytics", id: "analytics", icon: "flame", label: "Analytics" },
-    { href: "#/results", id: "results", icon: "ruler", label: "Results" },
-    { href: "#/settings", id: "settings", icon: "range", label: "Settings" },
+    { href: "#/routes", id: "routes", icon: "routes", label: "Routes" },
+    { href: "#/driver", id: "driver", icon: "driver", label: "Driver" },
+    { href: "#/analytics", id: "analytics", icon: "analytics", label: "Analytics" },
+    { href: "#/results", id: "results", icon: "results", label: "Results" },
+    { href: "#/data-flow", id: "data-flow", icon: "dataflow", label: "Data Flow" },
+    { href: "#/settings", id: "settings", icon: "settings", label: "Settings" },
 ];
 
 export default function PageNav({ current }: { current: string }) {
@@ -19,7 +21,11 @@ export default function PageNav({ current }: { current: string }) {
                     href={p.href}
                     aria-current={current === p.id ? "page" : undefined}
                 >
-                    <Icon name={p.icon} size={16} />
+                    <Icon
+                        name={p.icon}
+                        size={17}
+                        weight={current === p.id ? "duotone" : "regular"}
+                    />
                     {p.label}
                 </a>
             ))}
