@@ -206,6 +206,28 @@ export const ensureAdditiveSchema = async (): Promise<void> => {
             )
         `);
 
+        // Keep route assignment statuses aligned with the driver workflow.
+        await client.query(`
+            ALTER TABLE route_assignments
+            DROP CONSTRAINT IF EXISTS route_assignments_status_check
+        `);
+
+        await client.query(`
+            ALTER TABLE route_assignments
+            ADD CONSTRAINT route_assignments_status_check
+            CHECK (status IN (
+                'planned',
+                'dispatched',
+                'in_progress',
+                'paused',
+                'completed',
+                'breakdown',
+                'delayed',
+                'reassigned'
+            ))
+        `);
+
+
         await client.query(`
             CREATE TABLE IF NOT EXISTS collection_records (
                 id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
