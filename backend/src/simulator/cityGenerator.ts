@@ -1,4 +1,8 @@
-import { pickBinFillRate } from "./fillSimulator";
+import {
+    DEFAULT_MAX_FILL_RATE,
+    DEFAULT_MIN_FILL_RATE,
+    pickBinFillRate
+} from "./fillSimulator";
 
 export interface CityBin {
     name: string;
@@ -44,8 +48,8 @@ const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 export const generateCityBins = (
     count: number = 100,
-    minRate: number = 0.8,
-    maxRate: number = 4.2
+    minRate: number = DEFAULT_MIN_FILL_RATE,
+    maxRate: number = DEFAULT_MAX_FILL_RATE
 ): CityBin[] => {
     const bins: CityBin[] = [];
 
