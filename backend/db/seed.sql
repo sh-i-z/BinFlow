@@ -54,3 +54,17 @@ FROM (
         ('Bin 30', 28.6251, 77.2063, 69, 100.00)
 ) AS v(name, latitude, longitude, fill_level, max_waste_capacity_kg)
 WHERE NOT EXISTS (SELECT 1 FROM bins);
+
+-- Extend an existing starter database to 111 bins without changing or deleting
+-- any existing rows. The name check makes this safe on every backend restart.
+INSERT INTO bins (name, latitude, longitude, fill_level, max_waste_capacity_kg)
+SELECT
+    'Bin ' || n,
+    28.6000 + ((n * 37 % 370) / 10000.0),
+    77.1900 + ((n * 53 % 480) / 10000.0),
+    20 + ((n * 17) % 76),
+    100.00
+FROM generate_series(31, 111) AS n
+WHERE NOT EXISTS (
+    SELECT 1 FROM bins b WHERE b.name = 'Bin ' || n
+);
