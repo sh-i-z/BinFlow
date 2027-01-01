@@ -1,0 +1,120 @@
+{
+  "version_comparison": {
+    "corrected_fill_rows": 788595,
+    "uncorrected_fill_rows": 829024,
+    "corrected_collection_events": 31705,
+    "uncorrected_collection_events": 31519,
+    "containers_with_rec_corrections": 395,
+    "corrected_avg_dist_mean": 86.2,
+    "uncorrected_avg_dist_mean": 82.09,
+    "corrected_spearman_mean": 77.12,
+    "uncorrected_spearman_mean": 70.53,
+    "selection": "Corrected",
+    "rationale": "Corrected files show substantially higher monotonic consistency (higher Avg_Dist and Spearman) between collections by aligning collection masks (Rec/Cidx) with actual fill-level resets."
+  },
+  "cleaning_stats": {
+    "total_ids_listed": 484,
+    "containers_retained": 484,
+    "containers_skipped": 0,
+    "skipped_sample": [],
+    "raw_fill_rows": 788595,
+    "cleaned_fill_rows": 788590,
+    "collection_rows": 31705,
+    "invalid_timestamps_dropped": 0,
+    "invalid_fills_dropped": 0,
+    "duplicate_timestamps_removed": 5,
+    "out_of_range_fills_clamped": 0,
+    "missing_values_before_cleaning": {
+      "Date": 0,
+      "Fill": 0,
+      "Rec": 0,
+      "Cidx": 16623,
+      "Max": 17100,
+      "Min": 17100,
+      "Mean": 17100
+    },
+    "date_range_start": "2021-01-01 00:01:00",
+    "date_range_end": "2023-10-23 20:41:00",
+    "waste_type_counts_containers": {
+      "Paper & Cardboard": 243,
+      "Mixed Packaging": 241
+    },
+    "sampling_interval_hours": {
+      "median": 10.85,
+      "p25": 1.95,
+      "p75": 22.7,
+      "mean": 12.53
+    },
+    "fill_level_stats": {
+      "mean": 37.0,
+      "median": 33.0,
+      "std": 27.5,
+      "pct_ge_80": 7.79,
+      "pct_eq_100": 6.5
+    },
+    "positive_fill_rate_pct_per_hr": {
+      "median": 2.168,
+      "p95": 29.474,
+      "iqr_upper": 18.735,
+      "outlier_count": 29522
+    },
+    "containers_with_coords": 484
+  },
+  "eda_charts": [
+    "01_fill_distribution_and_waste_types.png",
+    "02_fill_trends_over_time.png",
+    "03_hourly_daily_weekday_weekend.png",
+    "04_collection_frequency_and_intervals.png",
+    "05_before_after_collection.png",
+    "06_missing_and_correlation_heatmap.png",
+    "07_outliers_and_fill_rate_analysis.png"
+  ],
+  "feature_engineering": {
+    "grid_resolution": "6h",
+    "horizons_supported": [
+      "6h",
+      "12h",
+      "24h"
+    ],
+    "note_1h_horizon": "1h horizon is NOT reliably feasible because the real dataset's median sampling interval is 10.85h.",
+    "feature_rows": 577270,
+    "feature_columns": [
+      "fill_level",
+      "rec_flag",
+      "observed",
+      "hours_since_collection",
+      "fill_lag_6h",
+      "fill_lag_12h",
+      "fill_lag_24h",
+      "fill_lag_48h",
+      "rate_6h",
+      "rate_24h",
+      "roll_mean_24h",
+      "roll_std_24h",
+      "roll_mean_72h",
+      "roll_rate_mean_72h",
+      "hour",
+      "weekday",
+      "is_weekend",
+      "month",
+      "target_fill_6h",
+      "target_overflow_6h",
+      "target_fill_12h",
+      "target_overflow_12h",
+      "target_fill_24h",
+      "target_overflow_24h",
+      "container_id",
+      "capacity_l",
+      "waste_type",
+      "latitude",
+      "longitude",
+      "timestamp"
+    ],
+    "containers_in_features": 484,
+    "leakage_prevention": [
+      "All lag and rolling features use strictly shifted past readings (shift >= 1).",
+      "Targets (6h, 12h, 24h) are only kept when a genuine sensor observation exists at that future timestamp.",
+      "Forward-fill for input grid is capped at 48h (8 steps) and never crosses container boundaries."
+    ]
+  }
+}
