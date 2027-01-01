@@ -151,6 +151,65 @@ export default function LandingPage() {
                     </figure>
                 </section>
 
+                {/* Project Story Flowchart + 3 Key Findings */}
+                <section className="ln-section">
+                    <div className="eyebrow">The story in one glance</div>
+                    <h2>Two separate tracks, honest results</h2>
+                    <div className="ln-story-flow" aria-label="BinFlow project flowchart">
+                        <div className="ln-sf-node">
+                            <span className="ln-sf-tag">Problem</span>
+                            <p>Collecting every bin daily is expensive. Waiting too long causes overflows.</p>
+                        </div>
+                        <div className="ln-sf-arrow" aria-hidden="true">↓</div>
+                        <div className="ln-sf-node ln-sf-q">
+                            <span className="ln-sf-tag">Question</span>
+                            <p>What happens if trucks only collect the bins that actually need it?</p>
+                        </div>
+                        <div className="ln-sf-arrow" aria-hidden="true">↓</div>
+                        <div className="ln-sf-split">
+                            <div className="ln-sf-track real">
+                                <span className="ln-sf-tag">Real data · Portugal (Zenodo)</span>
+                                <b>How accurate are predictions?</b>
+                                <small>484 real containers · hist_gradient_boosting</small>
+                            </div>
+                            <div className="ln-sf-track sim">
+                                <span className="ln-sf-tag">Delhi simulation</span>
+                                <b>What does each strategy do?</b>
+                                <small>30 days × 10 seeds · random_forest + probability</small>
+                            </div>
+                        </div>
+                        <div className="ln-sf-arrow" aria-hidden="true">↓</div>
+                        <div className="ln-sf-node ln-sf-end">
+                            <span className="ln-sf-tag">Findings &amp; Limitations</span>
+                            <p>Both tracks are reported separately because their data and models are different.</p>
+                        </div>
+                    </div>
+
+                    <div className="ln-key-findings">
+                        <div>
+                            <span className="ln-kf-src">Delhi simulation</span>
+                            <b>Cheapest isn&apos;t best</b>
+                            <p>Every 3 days costs ₹5,362/day but causes 6.92 overflows/day. BinFlow (ML + probability) cuts overflows to 0.29/day at ₹5,812/day, vs ₹10,879/day for fixed daily (0.00 overflows).</p>
+                        </div>
+                        <div>
+                            <span className="ln-kf-src">Real Zenodo data</span>
+                            <b>Honest loss on MAE</b>
+                            <p>On 484 real containers, fill prediction loses to persistence (fill stays the same) on MAE (16.95 vs 15.45), but beats it on RMSE (22.94 vs 26.23).</p>
+                        </div>
+                        <div>
+                            <span className="ln-kf-src">Real Zenodo data</span>
+                            <b>Useful for risk &amp; routing</b>
+                            <p>Overflow classification reaches 55.3% precision and 60.1% recall (PR-AUC 0.621). OR-Tools CVRP cuts distance by 11.48% vs Greedy on the 40-bin benchmark.</p>
+                        </div>
+                    </div>
+
+                    <div className="ln-story-cta">
+                        <a className="ui-btn ui-btn-outline ui-btn-sm" href="#/results">
+                            Read the full story, findings &amp; limitations →
+                        </a>
+                    </div>
+                </section>
+
                 {/* 3 big live numbers */}
                 <section className="ln-section">
                     <div className="eyebrow">Headline numbers (simulated, 30 days × 10 unseen seeds)</div>

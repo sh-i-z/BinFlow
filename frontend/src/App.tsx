@@ -42,11 +42,6 @@ function PersistentShell({ page }: { page: string }) {
                     <small>Smart Waste · Vol. I</small>
                 </a>
                 <PageNav current={page} />
-                <div className="feature">
-                    <div className="eyebrow">Cache</div>
-                    <h3>Live</h3>
-                    <p>Instant tab switching via TanStack Query.</p>
-                </div>
             </aside>
 
             {page === "bins" && <BinsPage embedded />}

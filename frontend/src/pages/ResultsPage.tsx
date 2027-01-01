@@ -144,12 +144,12 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
                 <Badge variant={passed ? "sage" : "ochre"}>{verdictBadge}</Badge>
             </header>
 
-            {/* Clear Problem & Aim + What We Tested Narrative */}
+            {/* 1. Why we built it & What live app actually uses */}
             <div className="dash-grid-2">
                 <Card>
                     <CardHeader>
                         <Icon name="warning" size={18} weight="duotone" />
-                        <CardTitle>Problem &amp; Aim</CardTitle>
+                        <CardTitle>Why We Built It</CardTitle>
                     </CardHeader>
                     <CardContent className="res-prose">
                         <p>
@@ -166,18 +166,38 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
 
                 <Card>
                     <CardHeader>
-                        <Icon name="list" size={18} weight="duotone" />
-                        <CardTitle>What We Tested</CardTitle>
+                        <Icon name="cpu" size={18} weight="duotone" />
+                        <CardTitle>What the Live App Actually Uses</CardTitle>
                     </CardHeader>
                     <CardContent className="res-prose">
                         <ul className="findings-list">
-                            <li><b>Simulation results (30 days × 10 unseen seeds):</b> Fixed daily, Every 3 days, Threshold-only (≥60%), Avg-rate forecast, ML forecast, and ML + overflow probability.</li>
-                            <li><b>Real Zenodo data results (routing):</b> Greedy Nearest-Feasible vs Google OR-Tools CVRP on identical fleets and real container coordinates (Haversine).</li>
-                            <li><b>Real Zenodo data results (ML):</b> 484 containers (788,590 readings) evaluated chronologically on 24h fill MAE/RMSE/R² and overflow Precision/Recall/PR-AUC.</li>
+                            <li><b>Simulated forecast (<code>/predict/batch</code>):</b> <code>random_forest</code> trained on simulated fill patterns (used for the 30-day Delhi comparison and live monitoring).</li>
+                            <li><b>Real-data forecast (<code>/predict/real</code>):</b> <code>hist_gradient_boosting</code> trained on 484 real Zenodo containers (Portugal).</li>
+                            <li><b>Live dispatch router (<code>POST /ops/dispatch-plan</code>):</b> <code>planFleet()</code> greedy nearest-feasible multi-round planner using cached OSRM road distances.</li>
+                            <li><b>Benchmark router (<code>POST /optimize-route</code>):</b> Google OR-Tools CVRP solver, compared fairly against Greedy on real Zenodo coordinates.</li>
                         </ul>
                     </CardContent>
                 </Card>
             </div>
+
+            {/* 2. What real data and simulation are each for (Flight simulator analogy) */}
+            <Card style={{ marginTop: 14 }}>
+                <CardHeader>
+                    <Icon name="info" size={18} weight="duotone" />
+                    <CardTitle>Why Two Separate Tracks? (The Flight Simulator Example)</CardTitle>
+                </CardHeader>
+                <CardContent className="res-prose">
+                    <p>
+                        Pilots test emergency rules in a <strong>flight simulator</strong> before flying real passengers.
+                        BinFlow works the same way — we keep two separate tracks because their data and models are different,
+                        and we never mix their numbers:
+                    </p>
+                    <ul className="findings-list" style={{ marginTop: 8 }}>
+                        <li><b>Delhi simulation (the simulator):</b> Lets us safely replay 6 collection strategies over 30 days × 10 unseen seeds to see the cost vs overflow trade-off without risking real overflowing streets.</li>
+                        <li><b>Real Zenodo data (Portugal, 484 containers):</b> Tests whether ML predictions hold up on messy real-world sensor records (788,590 cleaned readings) and compares Greedy vs OR-Tools routing on real container coordinates.</li>
+                    </ul>
+                </CardContent>
+            </Card>
 
             {/* Simple-English Verdict Banner */}
             <div className={`ui-alert ${passed ? "tone-sage" : "tone-rust"}`} style={{ marginTop: 14 }}>
@@ -210,7 +230,7 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
             </div>
 
             {/* KPI Findings Strip */}
-            <div className="kpi-grid-4">
+            <div className="kpi-grid-3">
                 <Card>
                     <CardContent className="kpi-body">
                         <span className="kpi-ico tone-sage"><Icon name="database" size={20} weight="duotone" /></span>
@@ -235,16 +255,6 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
                         <div>
                             <div className="kpi-val">-11.48%</div>
                             <div className="kpi-lbl">OR-Tools distance (40 bins)</div>
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card>
-                    <CardContent className="kpi-body">
-                        <span className="kpi-ico tone-rust"><Icon name="scales" size={20} weight="duotone" /></span>
-                        <div>
-                            <div className="kpi-val">21.4 t</div>
-                            <div className="kpi-lbl">100-bin demand vs 15 t cap</div>
-                            <small className="kpi-sub">Single-trip ceiling: 70 served, 30 left unserved.</small>
                         </div>
                     </CardContent>
                 </Card>
@@ -348,7 +358,7 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
                             </p>
                             {realRegBest?.mae !== undefined && realRegBase?.mae !== undefined && (
                                 <p className="res-honest-line">
-                                    On real data the model loses to the simple baseline on MAE (
+                                    On real data the model loses to persistence (fill stays the same) on MAE (
                                     <b>{realRegBest.mae.toFixed(2)}</b> vs <b>{realRegBase.mae.toFixed(2)}</b>), wins on RMSE (
                                     <b>{(realRegBest.rmse ?? 0).toFixed(2)}</b> vs <b>{(realRegBase.rmse ?? 0).toFixed(2)}</b>).
                                     {realOvBest && (
@@ -386,7 +396,8 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
                         </CardHeader>
                         <CardContent>
                             <p className="res-model-note">
-                                Solver: <b>Google OR-Tools CVRP</b> vs <b>Greedy Nearest-Feasible</b> (Haversine coords)
+                                Solver: <b>Google OR-Tools CVRP</b> vs <b>Greedy Nearest-Feasible</b> (Haversine coords).
+                                On 100 urgent bins with equal trucks, OR-Tools serves <b>70 vs 64</b> bins (more coverage, longer total distance: <b>126.63 vs 79.82 km</b>).
                             </p>
                             {routingRows.length > 0 ? <RoutingComparisonChart rows={routingRows} dusk={dusk} /> : <p className="chart-empty">Unavailable.</p>}
                         </CardContent>
@@ -394,23 +405,56 @@ export default function ResultsPage({ embedded = false }: { embedded?: boolean }
                 </div>
             </div>
 
-            <Card style={{ marginTop: 14 }}>
-                <CardContent style={{ paddingTop: 14 }}>
-                    <details className="res-tech-details">
-                        <summary>
-                            <Icon name="info" size={16} weight="duotone" />
-                            <span>Technical details — solver proofs &amp; evaluation limits</span>
-                        </summary>
-                        <ul className="findings-list" style={{ marginTop: 12 }}>
-                            <li><b>100-bin capacity proof:</b> All 100 urgent Zenodo containers are at 100% fill (93 × 200 kg + 7 × 400 kg = <strong>21,400 kg</strong>). With 10 trucks × 1,500 kg capacity (max 7 bins/truck = 1,400 kg), <strong>70 served / 30 unserved</strong> is the exact single-trip capacity ceiling.</li>
-                            <li><b>Activation cost trade-off:</b> At ₹2,500/truck and ₹33.25/km fuel burn, break-even is ~75 km. The solver uses <strong>25,000 m</strong> (25 km eq.) to curb lightly loaded trucks while staying 100× below critical-bin drop penalties.</li>
-                            <li><b>Benchmark separation:</b> Portugal Zenodo uses <strong>Haversine</strong> distance; Delhi operational dispatch uses cached PostgreSQL <strong>OSRM road</strong> distances.</li>
-                            <li><b>Every 3 days vs Daily:</b> Collecting every 3 days is cheaper, while Fixed daily is the only strategy with 0.00 overflows/day on simulated seeds.</li>
-                            <li><b>Simulated telemetry:</b> Truck GPS, driver events, and live bin ticks are simulated; no physical IoT hardware is attached.</li>
+            {/* 5. Findings | 6. What We Learned | 7. Limitations */}
+            <div className="dash-grid-3" style={{ marginTop: 14 }}>
+                <Card>
+                    <CardHeader>
+                        <Icon name="checkCircle" size={18} weight="duotone" />
+                        <CardTitle>Findings</CardTitle>
+                    </CardHeader>
+                    <CardContent className="res-prose">
+                        <ul className="findings-list">
+                            <li><b>Fixed daily</b> (sim): ₹10,879/day, 0.00 overflows/day — safest, most expensive.</li>
+                            <li><b>Every 3 days</b> (sim): ₹5,362/day, 6.92 overflows/day — cheapest, worst service.</li>
+                            <li><b>BinFlow ML + probability</b> (sim): ₹5,812/day, 0.29 overflows/day — cuts cost sharply vs daily while avoiding most overflows.</li>
+                            <li><b>Real fill MAE</b> (Zenodo): <code>hist_gradient_boosting</code> gets 16.95 vs persistence 15.45 (loss on MAE), RMSE 22.94 vs 26.23 (win on RMSE).</li>
+                            <li><b>Real overflow risk</b> (Zenodo): Precision 55.3%, Recall 60.1%, PR-AUC 0.621.</li>
+                            <li><b>40-bin routing</b> (Zenodo): OR-Tools saves 11.48% distance and 13.88 kg CO₂ vs Greedy.</li>
                         </ul>
-                    </details>
-                </CardContent>
-            </Card>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <Icon name="list" size={18} weight="duotone" />
+                        <CardTitle>What We Learned</CardTitle>
+                    </CardHeader>
+                    <CardContent className="res-prose">
+                        <ul className="findings-list">
+                            <li><b>The cheapest plan is not the best plan:</b> skipping bins too aggressively saves ₹450/day vs BinFlow but causes 24× more overflows.</li>
+                            <li><b>Real sensor data is much noisier than simulation:</b> a simple persistence guess can beat ML on average error (MAE), so checking overflow risk and extreme errors (RMSE) matters more.</li>
+                            <li><b>Honest evaluation beats cherry-picking:</b> keeping real data and simulated runs separate prevents misleading claims about a single model doing everything.</li>
+                            <li><b>Routing improvements depend on the goal:</b> OR-Tools beats Greedy on equal-coverage distance (-11.48%) and serves more urgent bins under tight limits (70 vs 64).</li>
+                        </ul>
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <Icon name="warning" size={18} weight="duotone" />
+                        <CardTitle>Limitations</CardTitle>
+                    </CardHeader>
+                    <CardContent className="res-prose">
+                        <ul className="findings-list">
+                            <li>No real street IoT bins are connected yet — Delhi locations, live fill ticks, and driver GPS are simulated.</li>
+                            <li>On real Zenodo data, <code>hist_gradient_boosting</code> still loses to persistence on MAE (16.95 vs 15.45).</li>
+                            <li>Fixed daily is still the only simulated strategy with 0.00 overflows/day.</li>
+                            <li>Live dispatch (<code>POST /ops/dispatch-plan</code>) currently runs <code>planFleet()</code> (greedy multi-round); OR-Tools CVRP is exposed separately via <code>POST /optimize-route</code> and benchmarks.</li>
+                            <li>Portugal Zenodo benchmarks use Haversine distance; Delhi dispatch uses cached OSRM road distances.</li>
+                        </ul>
+                    </CardContent>
+                </Card>
+            </div>
         </section>
     );
 
