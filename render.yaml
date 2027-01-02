@@ -1,0 +1,60 @@
+databases:
+  - name: binflow-db
+    databaseName: binflow
+    user: binflow_user
+    plan: free
+    postgresMajorVersion: "16"
+    region: singapore
+
+services:
+  - type: web
+    name: binflow-ml
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./ml
+    dockerfilePath: ./ml/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: ADMIN_ACTION_TOKEN
+        sync: false
+
+  - type: web
+    name: binflow-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: binflow-db
+          property: connectionString
+      - key: DB_SSL
+        value: "true"
+      - key: ML_SERVICE_URL
+        fromService:
+          name: binflow-ml
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: ADMIN_ACTION_TOKEN
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: binflow-frontend
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./frontend
+    dockerfilePath: ./frontend/Dockerfile
+    envVars:
+      - key: VITE_API_URL
+        sync: false

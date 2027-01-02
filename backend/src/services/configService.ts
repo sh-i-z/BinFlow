@@ -119,6 +119,20 @@ export const ensureAdditiveSchema = async (): Promise<void> => {
         `);
 
         await client.query(`
+            ALTER TABLE bins
+            ADD COLUMN IF NOT EXISTS waste_type VARCHAR(20) NOT NULL DEFAULT 'general'
+            CHECK (waste_type IN ('general', 'organic', 'recyclable', 'hazardous'))
+        `);
+
+        await client.query(`
+            ALTER TABLE bins
+            ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'inactive'))
+        `);
+
+        await client.query(`ALTER TABLE bins ADD COLUMN IF NOT EXISTS last_collected_at TIMESTAMPTZ`);
+
+        await client.query(`
             CREATE TABLE IF NOT EXISTS ml_predictions (
                 id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                 bin_id BIGINT NOT NULL REFERENCES bins(id) ON DELETE CASCADE,
@@ -191,6 +205,28 @@ export const ensureAdditiveSchema = async (): Promise<void> => {
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         `);
+
+        // Keep route assignment statuses aligned with the driver workflow.
+        await client.query(`
+            ALTER TABLE route_assignments
+            DROP CONSTRAINT IF EXISTS route_assignments_status_check
+        `);
+
+        await client.query(`
+            ALTER TABLE route_assignments
+            ADD CONSTRAINT route_assignments_status_check
+            CHECK (status IN (
+                'planned',
+                'dispatched',
+                'in_progress',
+                'paused',
+                'completed',
+                'breakdown',
+                'delayed',
+                'reassigned'
+            ))
+        `);
+
 
         await client.query(`
             CREATE TABLE IF NOT EXISTS collection_records (

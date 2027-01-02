@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS bins (
     max_waste_capacity_kg NUMERIC(10, 2) NOT NULL DEFAULT 100 CHECK (max_waste_capacity_kg > 0),
     fill_rate_per_tick NUMERIC(5, 2) NOT NULL DEFAULT 2.00 CHECK (fill_rate_per_tick >= 0 AND fill_rate_per_tick <= 25),
     location_type VARCHAR(20) NOT NULL DEFAULT 'residential' CHECK (location_type IN ('market', 'office', 'residential', 'park')),
+    waste_type VARCHAR(20) NOT NULL DEFAULT 'general' CHECK (waste_type IN ('general', 'organic', 'recyclable', 'hazardous')),
+    status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+    last_collected_at TIMESTAMPTZ,
     estimated_waste_kg NUMERIC(10, 2) GENERATED ALWAYS AS (((fill_level::numeric * max_waste_capacity_kg) / 100.0)) STORED,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -22,6 +25,10 @@ ALTER TABLE bins
 ALTER TABLE bins
     ADD COLUMN IF NOT EXISTS location_type VARCHAR(20) NOT NULL DEFAULT 'residential'
     CHECK (location_type IN ('market', 'office', 'residential', 'park'));
+
+ALTER TABLE bins ADD COLUMN IF NOT EXISTS waste_type VARCHAR(20) NOT NULL DEFAULT 'general';
+ALTER TABLE bins ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active';
+ALTER TABLE bins ADD COLUMN IF NOT EXISTS last_collected_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS trucks (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

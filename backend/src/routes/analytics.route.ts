@@ -198,7 +198,7 @@ router.get("/binflow2-report", async (_req: Request, res: Response) => {
     try {
         const fs = await import("node:fs");
         const path = await import("node:path");
-        const reportsDir = path.resolve(process.cwd(), "..", "ml", "reports");
+        const reportsDir = path.resolve(process.cwd(), "reports");
 
         const readJson = (name: string) => {
             const fp = path.join(reportsDir, name);

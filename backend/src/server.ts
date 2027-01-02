@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { readFile } from "node:fs/promises";
 import { pool } from "./config/db";
 import { ensureAdditiveSchema } from "./services/configService";
 import { startSimulation } from "./simulator/simulationEngine";
@@ -16,12 +17,15 @@ import operationsRoutes from "./routes/operations.route";
 import configRoutes from "./routes/config.route";
 
 const app = express();
-app.use(cors());
+app.use(cors({
+    origin: process.env.CORS_ORIGIN
+        ? process.env.CORS_ORIGIN.split(",").map((origin) => origin.trim())
+        : true,
+}));
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 
-// Root health endpoint
 app.get("/", (_req, res) => {
     res.json({
         message: "Welcome to BinFlow!",
@@ -29,7 +33,6 @@ app.get("/", (_req, res) => {
     });
 });
 
-// Routes
 app.use("/config", configRoutes);
 app.use("/simulation", simulationControlRoutes);
 app.use("/bins", binRoutes);
@@ -44,15 +47,22 @@ app.use("/ops", operationsRoutes);
 
 const bootstrap = async () => {
     try {
-        const result = await pool.query("SELECT NOW()");
+        await pool.query("SELECT NOW()");
         console.log("PostgreSQL connected!");
-        console.log("Database time:", result.rows[0]);
+
+        // Apply the canonical schema and idempotent starter data on hosted databases too.
+        // seed.sql only inserts starter bins when the bins table is empty and never overwrites trucks.
+        const schemaSql = await readFile("db/schema.sql", "utf8");
+        await pool.query(schemaSql);
+        const seedSql = await readFile("db/seed.sql", "utf8");
+        await pool.query(seedSql);
 
         await ensureAdditiveSchema();
-        console.log("Additive schema ready.");
+        console.log("Database schema and starter data ready.");
     } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error("Database initialization failed:", msg);
+        process.exit(1);
     }
 
     app.listen(PORT, () => {

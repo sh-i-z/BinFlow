@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { requireAdminToken } from "../middleware/requireAdminToken";
 import {
     getSimulationStatus,
     pauseSimulation,
@@ -46,7 +47,7 @@ router.post("/speed", (req: Request, res: Response) => {
     });
 });
 
-router.post("/reset", async (req: Request, res: Response) => {
+router.post("/reset", requireAdminToken, async (req: Request, res: Response) => {
     const rawMode = req.body?.mode;
     const mode: "spread" | "zero" = rawMode === "zero" ? "zero" : "spread";
 

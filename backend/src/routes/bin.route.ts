@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import { requireAdminToken } from "../middleware/requireAdminToken";
 import { binSchema, updateBinSchema } from "../schemas/bin.schema";
 import { pool } from "../config/db";
 import { getAppConfig } from "../services/configService";
@@ -200,7 +201,7 @@ router.get("/export.csv", async (_req: Request, res: Response) => {
 });
 
 // 4. Bulk import validated bins from parsed CSV rows (keep before /:id)
-router.post("/import", async (req: Request, res: Response) => {
+router.post("/import", requireAdminToken, async (req: Request, res: Response) => {
     const rawRows = req.body?.rows;
     if (!Array.isArray(rawRows) || rawRows.length === 0) {
         return res.status(400).json({ message: "Provide a non-empty rows array." });
@@ -542,7 +543,7 @@ router.patch("/:id", async (req: Request, res: Response) => {
 });
 
 // 9. Delete a bin (retained for backwards compatibility; UI uses soft deactivation)
-router.delete("/:id", async (req: Request, res: Response) => {
+router.delete("/:id", requireAdminToken, async (req: Request, res: Response) => {
     const id = Number(req.params.id);
 
     if (!Number.isInteger(id) || id <= 0) {

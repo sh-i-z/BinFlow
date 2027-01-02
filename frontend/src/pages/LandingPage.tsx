@@ -79,6 +79,15 @@ export default function LandingPage() {
     const dailyTrucks = sixWay?.methods.fixed_daily.trucks_used;
     const mlProbTrucks = sixWay?.methods.ml_prob_forecast.trucks_used;
 
+    const simBinCount = sixWay?.params.bin_count ?? 111;
+    const simDays = sixWay?.params.days ?? 30;
+    const simSeeds = sixWay?.params.seeds?.length ?? 10;
+    const simModelName = sixWay?.ml_model
+        ? sixWay.ml_source === "fallback"
+            ? `${sixWay.ml_model} (fallback)`
+            : sixWay.ml_model
+        : "random_forest";
+
     return (
         <div className="landing" data-light={dusk ? "dusk" : "day"}>
             <header className="ln-header">
@@ -149,6 +158,103 @@ export default function LandingPage() {
                             Only pick up bins that actually need it.
                         </figcaption>
                     </figure>
+                </section>
+
+                {/* Project Story Flowchart + 3 Key Findings */}
+                <section className="ln-section">
+                    <div className="ln-story-container">
+                        <div className="ln-story-head">
+                            <div className="eyebrow">The story in one glance</div>
+                            <h2>Two separate tracks, honest results</h2>
+                        </div>
+
+                        <div className="ln-story-flow" aria-label="BinFlow project flowchart">
+                            <div className="ln-sf-node">
+                                <span className="ln-sf-tag">Problem</span>
+                                <p>Collecting every bin daily is expensive. Waiting too long causes overflows.</p>
+                            </div>
+
+                            <div className="ln-sf-conn-straight" aria-hidden="true">
+                                <span className="ln-sf-stem" />
+                                <span className="ln-sf-tip" />
+                            </div>
+
+                            <div className="ln-sf-node">
+                                <span className="ln-sf-tag">Question</span>
+                                <p>What happens if trucks only collect the bins that actually need it?</p>
+                            </div>
+
+                            {/* Split lines: Question -> Left & Right tracks */}
+                            <div className="ln-sf-conn-split" aria-hidden="true">
+                                <span className="ln-sf-center-stem" />
+                                <div className="ln-sf-branch ln-sf-branch--left">
+                                    <span className="ln-sf-branch-tip" />
+                                </div>
+                                <div className="ln-sf-branch ln-sf-branch--right">
+                                    <span className="ln-sf-branch-tip" />
+                                </div>
+                            </div>
+
+                            <div className="ln-sf-split">
+                                <div className="ln-sf-track ln-sf-track--real">
+                                    <span className="ln-sf-tag">Real data · Portugal (Zenodo)</span>
+                                    <b>How accurate are predictions?</b>
+                                    <small>484 real containers · hist_gradient_boosting</small>
+                                </div>
+
+                                <div className="ln-sf-mobile-arrow" aria-hidden="true">
+                                    <span className="ln-sf-stem" />
+                                    <span className="ln-sf-tip" />
+                                </div>
+
+                                <div className="ln-sf-track ln-sf-track--sim">
+                                    <span className="ln-sf-tag">Delhi simulation</span>
+                                    <b>What does each strategy cost?</b>
+                                    <small>
+                                        {simBinCount} bins · {simDays} days × {simSeeds} seeds · {simModelName}
+                                    </small>
+                                </div>
+                            </div>
+
+                            {/* Merge lines: Left & Right tracks -> Findings */}
+                            <div className="ln-sf-conn-merge" aria-hidden="true">
+                                <div className="ln-sf-branch ln-sf-branch--left" />
+                                <div className="ln-sf-branch ln-sf-branch--right" />
+                                <span className="ln-sf-center-stem">
+                                    <span className="ln-sf-tip" />
+                                </span>
+                            </div>
+
+                            <div className="ln-sf-node">
+                                <span className="ln-sf-tag">Findings</span>
+                                <p>Different data and models, so results are shown separately.</p>
+                            </div>
+                        </div>
+
+                        <div className="ln-key-findings">
+                            <div className="ln-kf-item">
+                                <span className="ln-kf-src">Delhi simulation</span>
+                                <strong className="ln-kf-num">₹5,812<small>/day</small></strong>
+                                <p>ML + probability cuts overflows to 0.29/day vs 6.92 every 3 days (₹5,362) and ₹10,879 daily (0.00).</p>
+                            </div>
+                            <div className="ln-kf-item">
+                                <span className="ln-kf-src">Real Zenodo data</span>
+                                <strong className="ln-kf-num">16.95<small> MAE</small></strong>
+                                <p>Loses to persistence (15.45 MAE) on 484 real containers, though it wins on RMSE (22.94 vs 26.23).</p>
+                            </div>
+                            <div className="ln-kf-item">
+                                <span className="ln-kf-src">Real Zenodo data · Benchmark</span>
+                                <strong className="ln-kf-num">−11.48<small>%</small></strong>
+                                <p>OR-Tools cut distance vs Greedy in the 40-bin benchmark (not the live router), with 0.621 overflow PR-AUC.</p>
+                            </div>
+                        </div>
+
+                        <div className="ln-story-cta">
+                            <a className="ui-btn ui-btn-outline ui-btn-sm" href="#/results">
+                                Read the full story, findings &amp; limitations →
+                            </a>
+                        </div>
+                    </div>
                 </section>
 
                 {/* 3 big live numbers */}

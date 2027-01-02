@@ -4,16 +4,16 @@ services:
     container_name: binflow-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: binflow_docker_password
-      POSTGRES_DB: binflow
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-binflow_docker_password}
+      POSTGRES_DB: ${POSTGRES_DB:-binflow}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres -d binflow" ]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-binflow}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -23,21 +23,26 @@ services:
     container_name: binflow-ml
     restart: unless-stopped
     ports:
-      - "8011:8011"
+      - "8011:10000"
+    environment:
+      PORT: 10000
+      ADMIN_ACTION_TOKEN: ${ADMIN_ACTION_TOKEN:-local-admin-token-change-me}
 
   backend:
     build: ./backend
     container_name: binflow-backend
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3000:10000"
     environment:
       DB_HOST: db
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: binflow_docker_password
-      DB_NAME: binflow
-      PORT: 3000
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-binflow_docker_password}
+      DB_NAME: ${POSTGRES_DB:-binflow}
+      ML_SERVICE_URL: http://ml:10000
+      ADMIN_ACTION_TOKEN: ${ADMIN_ACTION_TOKEN:-local-admin-token-change-me}
+      PORT: 10000
     depends_on:
       db:
         condition: service_healthy
@@ -45,13 +50,14 @@ services:
         condition: service_started
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:3000
     container_name: binflow-frontend
     restart: unless-stopped
     ports:
-      - "5173:5173"
-    environment:
-      VITE_API_URL: http://localhost:3000
+      - "5173:10000"
     depends_on:
       - backend
 

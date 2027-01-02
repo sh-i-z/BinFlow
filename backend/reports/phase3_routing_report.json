@@ -1,0 +1,116 @@
+{
+  "benchmark_setup": {
+    "source": "Deliver_data real container coordinates (latest snapshot, fill >= 60%)",
+    "candidate_containers": 100,
+    "fleet_trucks": 10,
+    "truck_capacity_kg": 1500,
+    "shift_limit_min": 480,
+    "depot": {
+      "latitude": 39.3350555555556,
+      "longitude": -8.929620444444446
+    },
+    "assumptions": {
+      "bulk_density_kg_per_litre": 0.08,
+      "average_speed_kmh": 25.0,
+      "service_minutes_per_stop": 4.0,
+      "fuel_litres_per_km": 0.35,
+      "co2_kg_per_litre_diesel": 2.68
+    }
+  },
+  "greedy_baseline": {
+    "trucks_used": 10,
+    "total_distance_km": 79.82,
+    "estimated_travel_time_min": 447.6,
+    "bins_collected": 64,
+    "coverage_pct": 64.0,
+    "total_load_kg": 14000.0,
+    "utilization_pct": 93.3,
+    "fuel_litres": 27.94,
+    "co2_kg": 74.88
+  },
+  "ortools_cvrp": {
+    "trucks_used": 10,
+    "total_distance_km": 126.63,
+    "estimated_travel_time_min": 580.0,
+    "total_fleet_time_min": 580.0,
+    "avg_route_duration_min": 58.0,
+    "max_route_duration_min": 98,
+    "bins_collected": 70,
+    "critical_total": 100,
+    "critical_collected": 70,
+    "unserved_critical_bins": 30,
+    "critical_service_pct": 70.0,
+    "coverage_pct": 70.0,
+    "unserved_bins": 30,
+    "total_load_kg": 14000.0,
+    "utilization_pct": 93.3,
+    "fuel_litres": 44.32,
+    "co2_kg": 118.78
+  },
+  "delta_ortools_vs_greedy": {
+    "distance_pct": 58.64,
+    "travel_time_pct": 29.58,
+    "fuel_pct": 58.63,
+    "co2_kg_saved": -43.9
+  },
+  "same_40_bin_comparison": {
+    "greedy": {
+      "trucks_used": 6,
+      "total_distance_km": 128.94,
+      "estimated_travel_time_min": 469.5,
+      "bins_collected": 40,
+      "coverage_pct": 100.0,
+      "total_load_kg": 8200.0,
+      "utilization_pct": 91.1,
+      "fuel_litres": 45.13,
+      "co2_kg": 120.95
+    },
+    "ortools_cvrp": {
+      "trucks_used": 6,
+      "total_distance_km": 114.14,
+      "estimated_travel_time_min": 433.0,
+      "total_fleet_time_min": 433.0,
+      "avg_route_duration_min": 72.2,
+      "max_route_duration_min": 119,
+      "bins_collected": 40,
+      "critical_total": 40,
+      "critical_collected": 40,
+      "unserved_critical_bins": 0,
+      "critical_service_pct": 100.0,
+      "coverage_pct": 100.0,
+      "unserved_bins": 0,
+      "total_load_kg": 8200.0,
+      "utilization_pct": 91.1,
+      "fuel_litres": 39.95,
+      "co2_kg": 107.07
+    },
+    "distance_pct": -11.48,
+    "co2_kg_saved": 13.88
+  },
+  "dynamic_reassignment_test": {
+    "unavailable_trucks": [
+      "TRUCK-01",
+      "TRUCK-02"
+    ],
+    "metrics": {
+      "trucks_used": 8,
+      "total_distance_km": 93.83,
+      "estimated_travel_time_min": 447.0,
+      "total_fleet_time_min": 447.0,
+      "avg_route_duration_min": 55.9,
+      "max_route_duration_min": 85,
+      "bins_collected": 56,
+      "critical_total": 100,
+      "critical_collected": 56,
+      "unserved_critical_bins": 44,
+      "critical_service_pct": 56.0,
+      "coverage_pct": 56.0,
+      "unserved_bins": 44,
+      "total_load_kg": 11200.0,
+      "utilization_pct": 93.3,
+      "fuel_litres": 32.84,
+      "co2_kg": 88.01
+    },
+    "status": "partial"
+  }
+}
